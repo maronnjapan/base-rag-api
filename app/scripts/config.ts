@@ -61,10 +61,10 @@ export type Project = z.output<typeof projectSchema>
 export type IndexConfig = Project['indexes'][number]
 export type BuiltIndex = SearchIndex & { indexName: string; file: string; count: number }
 
-export function workerConfig(project: Project, indexes: BuiltIndex[], configDir: string, root: string) {
+export function workerConfig(project: Project, indexes: BuiltIndex[], configDir: string) {
   return {
     name: project.worker,
-    main: relative(configDir, resolve(root, 'src/worker.ts')),
+    main: relative(configDir, resolve(import.meta.dirname, '../src/worker.ts')),
     compatibility_date: '2026-12-01',
     compatibility_flags: ['nodejs_compat'],
     workers_dev: true,

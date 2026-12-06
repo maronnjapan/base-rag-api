@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { fitMetadata, splitFile } from '../scripts/chunks.ts'
 import { projectSchema, workerConfig, type BuiltIndex } from '../scripts/config.ts'
@@ -66,7 +66,12 @@ test('a Git snapshot populates default and custom indexes, including colocated t
   assert.ok(read(ui).every(c => c.commit === commit && c.kind === 'source' && c.repository === 'sample'))
   assert.equal(read(docs).filter(c => c.path.endsWith('.mdx')).length, 2)
   assert.match(read(docs)[0].text, /# inside a fence/)
-  const wrangler = workerConfig(project, indexes, temp, repo)
+  const template = resolve(import.meta.dirname, '../..')
+  const entry = join(template, 'app/src/worker.ts')
+  const wrangler = workerConfig(project, indexes, template)
+  const runDir = join(template, '.rag', 'run-fixture')
+  assert.equal(resolve(template, wrangler.main), entry)
+  assert.equal(resolve(runDir, workerConfig(project, indexes, runDir).main), entry)
   assert.deepEqual(wrangler.vectorize[3], { binding: 'IDX_PUBLIC_UI', index_name: 'example-public-ui', remote: true })
   assert.equal(wrangler.vars.RAG_INDEXES[3].namespace, ui.namespace)
 

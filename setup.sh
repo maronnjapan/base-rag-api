@@ -15,4 +15,4 @@ if command -v pnpm >/dev/null && [[ $(pnpm --version) == "${manager#pnpm@}" ]]; 
 else
   npx --yes "$manager" install --frozen-lockfile --prod=false
 fi
-exec node scripts/setup.ts "$@"
+exec node app/scripts/setup.ts "$@"

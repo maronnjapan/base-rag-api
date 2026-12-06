@@ -6,8 +6,8 @@
   "packageManager": "pnpm@11.25.0",
   "scripts": {
     "check": "tsc --noEmit",
-    "test": "node --test test/*.test.ts",
-    "dev": "wrangler dev --config wrangler.jsonc"
+    "test": "node --test app/test/*.test.ts",
+    "dev": "wrangler dev app/src/worker.ts --config wrangler.jsonc"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.115",

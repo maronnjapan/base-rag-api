@@ -2,6 +2,11 @@
 
 Git リポジトリを検索し、回答と根拠ファイルを返す Hono 製の RAG API です。手元でコードと文書をチャンクに分け、Cloudflare Vectorize に登録します。デプロイ後の検索と回答生成は Cloudflare Workers 上で動きます。
 
+## 実装を読む
+
+- ローカル CLI が Git の本文を分割し、Vectorize に登録して Worker へ引き渡す流れを、自分のクローンで試せます。[全体構成とデータ登録](./docs/architecture.md)
+- 1 件の `POST /rag` を、認証、検索先判定、再ランキング、追加検索、モデル選択、出典付き回答までテストデータで追えます。[Hono RAG API の実装ガイド](./docs/rag-api.md)
+
 ## クローンからデプロイまで
 
 Git、Bash、Node.js 22.18 以降（npm 同梱）が必要です。Cloudflare Workers Paid アカウントと、索引を作りたいプロジェクトのローカルクローンを用意してください。

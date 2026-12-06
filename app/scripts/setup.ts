@@ -54,7 +54,7 @@ async function main() {
     console.log('Usage: ./setup.sh [--plan] [--config path/to/rag.config.json]')
     return
   }
-  const root = resolve(import.meta.dirname, '..')
+  const root = resolve(import.meta.dirname, '../..')
   const from = process.env.RAG_INVOKED_FROM ?? process.cwd()
   const configFile = values.config ? resolve(from, values.config) : join(root, 'rag.config.json')
   const saved = existsSync(configFile) ? loadProject(configFile) : undefined
@@ -71,7 +71,7 @@ async function main() {
     for (const i of corpus.indexes) console.log(`  ${i.indexName}: ${i.count} チャンク`)
     if (!corpus.indexes.some(i => i.count)) throw new Error('対象チャンクが 0 件です。コミット済みファイル、種類、対象パスを確認してください。')
     if (!values.config) save(configFile, JSON.stringify(project, null, 2) + '\n')
-    const render = (dir: string) => JSON.stringify(workerConfig(project, corpus.indexes, dir, root), null, 2) + '\n'
+    const render = (dir: string) => JSON.stringify(workerConfig(project, corpus.indexes, dir), null, 2) + '\n'
     const localConfig = join(root, 'wrangler.jsonc')
     if (values.plan) {
       save(localConfig, render(root))
