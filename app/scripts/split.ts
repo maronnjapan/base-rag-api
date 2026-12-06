@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, globSync, lstatSync, readFileSync } from 'node:fs'
+import { existsSync, globSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, join, sep } from 'node:path'
 import { RecursiveCharacterTextSplitter } from '@langchain/textsplitters'
 import type { Hit } from '../src/config.ts'
@@ -31,13 +31,16 @@ function headCommit(root: string) {
 /** root 配下から include に一致するファイルを集め、classify が決めた Index 用のチャンクにする (SPEC §14)。 */
 export async function splitFiles({ root, include, exclude, classify, indexes }: Config) {
   const repository = basename(root), commit = headCommit(root), chunks = new Map<string, Hit>()
-  const files = globSync(include, { cwd: root, exclude }).filter(file => lstatSync(join(root, file)).isFile()).sort()
+  // シンボリックリンクをたどった先は集めない。root の外にあるファイルを登録しないため。
+  const base = realpathSync(root), abs = (file: string) => join(base, file)
+  const files = globSync(include, { cwd: base, exclude })
+    .filter(file => lstatSync(abs(file)).isFile() && realpathSync(abs(file)) === abs(file)).sort()
   if (!files.length) throw new Error(`No files match include in ${root}`)
   for (const file of files) {
     const path = file.split(sep).join('/'), kind = classify(path)
     if (!kind) continue
     if (!indexes.some(index => index.name === kind)) throw new Error(`classify returned unknown index "${kind}": ${path}`)
-    for (const section of sections(path, readFileSync(join(root, file), 'utf8'))) {
+    for (const section of sections(path, readFileSync(abs(file), 'utf8'))) {
       for (const text of await splitter.splitText(section)) {
         const metadata = { repository, commit, kind, path, text }
         if (Buffer.byteLength(JSON.stringify(metadata)) > 10240) throw new Error(`Metadata exceeds 10KiB: ${path}`)

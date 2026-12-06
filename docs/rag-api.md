@@ -28,10 +28,11 @@ Content-Type: application/json
 API の実行を許可するかどうかは、`app/src/auth.ts` の `Authorize` 型の関数が決める。
 
 ```ts
-export type Authorize = (request: Request, env: Env) => Promise<Response | undefined>
+export type Authorize = (request: Request, env: Env) => Promise<true | Response>
 ```
 
-関数は、許可するなら何も返さず、拒否するならクライアントへ返す `Response` を返す。
+関数は、許可するなら `true` を返し、拒否するならクライアントへ返す `Response` を返す。
+`true` を返し忘れた分岐は型検査でエラーになり、実行しても許可にはならない。
 `request` からはメソッド、URL、すべてのヘッダーを読める。
 `env` からは Worker の Secret とバインディングを読める。
 
@@ -54,7 +55,7 @@ import type { Authorize } from './auth.ts'
 export const dpop: Authorize = async (request, env) => {
   const token = request.headers.get('Authorization')?.match(/^DPoP (.+)$/)?.[1]
   const proof = request.headers.get('DPoP')
-  if (token && proof && await verify(token, proof, request.method, request.url, env)) return
+  if (token && proof && await verify(token, proof, request.method, request.url, env)) return true
   return new Response('Unauthorized', { status: 401, headers: { 'WWW-Authenticate': 'DPoP algs="ES256"' } })
 }
 ```

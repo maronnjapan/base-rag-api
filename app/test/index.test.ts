@@ -60,10 +60,26 @@ test('buildIndexes は 16 件ずつ Embedding し、Index ごとの NDJSON を�
   assert.deepEqual(tests, [])
 })
 
-test('Embedding API のエラーは登録を止める', async t => {
-  const config = project(t, { 'README.md': '# Hono' })
+test('Embedding API のエラーは登録を止め、書きかけの NDJSON を残さない', async t => {
+  const config = project(t, {
+    'README.md': '# Hono',
+    'src/values.ts': Array.from({ length: 20 }, (_, i) => `export const value${i} = ${i}`).join('\n'),
+  })
   process.env.WORKERS_AI_ACCOUNT_ID = 'account-id'
   process.env.WORKERS_AI_API_TOKEN = 'api-token'
-  t.mock.method(globalThis, 'fetch', async () => Response.json({ success: false, errors: [{ code: 10000, message: 'Authentication error' }] }, { status: 403 }))
+  t.mock.method(console, 'log', () => {})
+  let failFrom = Infinity, requests = 0
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    if (++requests >= failFrom) return Response.json({ success: false, errors: [{ code: 10000, message: 'Authentication error' }] }, { status: 403 })
+    return Response.json({ success: true, result: { data: JSON.parse(String(init.body)).text.map(() => [0.5]) } })
+  })
+  await buildIndexes(config)
+  const source = config.indexes[1].file, before = readFileSync(source, 'utf8')
+  assert.equal(before.split('\n').filter(Boolean).length, 20)
+
+  // source の 2 回目のバッチで失敗させる。前回の完全なファイルがそのまま残る。
+  requests = 0
+  failFrom = 3
   await assert.rejects(buildIndexes(config), /Authentication error/)
+  assert.equal(readFileSync(source, 'utf8'), before)
 })

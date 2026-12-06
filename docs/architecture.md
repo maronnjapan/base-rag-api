@@ -78,12 +78,12 @@ Index の一覧は `vars.RAG_INDEXES` に入り、Worker はそこから Index �
 
 `pnpm run index` は次の順に処理する。
 
-1. **収集**：`root` の配下から、`include` に一致し `exclude` に一致しない通常のファイルを集める。本文は常にディレクトリ上の現在のファイルから読む。
+1. **収集**：`root` の配下から、`include` に一致し `exclude` に一致しない通常のファイルを集める。シンボリックリンクはたどらない。本文は常にディレクトリ上の現在のファイルから読む。
 2. **分類**：`classify` にファイルの相対パスを渡し、保存先の Index を決める。同梱の規則は `.md` と `.mdx` を `docs`、テスト用のディレクトリと `*.test.*`、`*.spec.*` を `tests`、残りを `source` にする。
 3. **構造による分割**：`.md` と `.mdx` は見出しごと、JavaScript と TypeScript はトップレベルの宣言ごとに切る。1800 文字を超えるクラスはメンバーごとに切り、クラス名のコメントを付ける。それ以外の拡張子はこの段階では切らない。
 4. **文字数による分割**：1800 文字を超える区間を、200 文字の重なりを持たせて切る。
 5. **Embedding**：`パス + 改行 + 本文` を 16 件ずつ `@cf/baai/bge-m3` に渡す。
-6. **出力**：Index ごとの NDJSON に 1 行 1 ベクトルで書き出す。
+6. **出力**：Index の Embedding がすべて終わったら、その Index の NDJSON に 1 行 1 ベクトルで書き出す。
 
 `pnpm run upload` は、空でない NDJSON を `wrangler vectorize upsert` で登録する。
 
@@ -122,15 +122,19 @@ API キーを `wrangler.jsonc` の `vars` やソースコードに書くこと�
 ## SPEC のサンプルコードから変えた点
 
 処理の内容と順序は SPEC のままである。
-次の点だけがサンプルコードと異なる。
+サンプルコードと異なる点は次のとおりである。
 
 | 対象 | SPEC のサンプル | この実装 | 理由 |
 | --- | --- | --- | --- |
 | 言語と配置 | JavaScript。`src/` と `scripts/` | TypeScript。`app/src/` と `app/scripts/` | 型検査を使うため。Node.js 22.18 以降は TypeScript をそのまま実行できる |
 | HTTP の入口 | `fetch` ハンドラー | Hono | 認可の判定関数を差し替えられる形にするため |
-| 対象ごとの値 | 各ファイルに固定 | `rag.config.ts` に集約し、`wrangler.jsonc` は生成する | 別の対象に使うときの変更を 1 ファイルにするため |
+| 対象ごとの値 | 各ファイルに固定 | `rag.config.ts` に集約し、`wrangler.jsonc` は生成して Git では管理しない | 別の対象に使うときの変更を 1 ファイルにするため |
 | ファイルの列挙 | `git ls-files` | ディレクトリに対する glob | Git で管理していないディレクトリも対象にするため |
-| `commit` | 必須 | `root` が Git リポジトリのときだけ記録 | 同上 |
+| 拡張子の大文字と小文字 | 区別しない | Linux では区別し、macOS と Windows では区別しない | Node.js の glob の仕様による |
+| シンボリックリンク | リンク先を読む | リンクと、その先にあるファイルを読まない | `root` の外にあるファイルを登録しないため |
+| `commit` | 必須 | `root` が Git リポジトリのときだけ記録 | Git で管理していないディレクトリも対象にするため |
+| ID に使うリポジトリ名 | コマンドの引数に書いたパス | `root` のディレクトリ名 | パスの書き方によって ID が変わらないようにするため |
+| 同じ ID のチャンク | すべて Embedding し、登録時に 1 件になる | Embedding の前に 1 件にまとめる | 同じ本文を 2 回 Embedding しないため |
 | 分割器の選択 | 分類結果で選ぶ | 拡張子で選ぶ | `classify` を差し替えても正しい分割器を使うため |
 | 解釈できない MDX | 登録全体が止まる | Markdown として分割する | 1 ファイルのために登録を止めないため |
 | metadata の検査 | Embedding の後 | Embedding の前 | 失敗する登録に Embedding の料金を使わないため |
@@ -138,9 +142,11 @@ API キーを `wrangler.jsonc` の `vars` やソースコードに書くこと�
 | モデル名と `LLM_MODE` | ローカルでは `.dev.vars` | 常に `wrangler.jsonc` の `vars` | 同じ値を 2 か所に書かないため |
 | `setup.sh` | 初回だけ実行する | 再実行できる | 設定の変更を `wrangler.jsonc` に反映するため |
 | 登録のコマンド | `node scripts/index.mjs <ディレクトリ>` と `bash scripts/upload.sh` | `pnpm run index` と `pnpm run upload` | 対象のディレクトリと Index 名を設定から読むため |
-| 認可 | ハンドラー内で API キーを比較 | 差し替えられる判定関数。比較はタイミングセーフ | 認可の方式を後から変えるため |
+| 認可 | ハンドラー内で API キーを比較 | 差し替えられる判定関数。比較はタイミングセーフで、401 に `WWW-Authenticate` を付ける | 認可の方式を後から変えるため |
 | JSON として読めない本文 | 500 | 400 | 利用者側の誤りであるため |
-| `compatibility_date` | `2026-12-06` | `2026-12-01` | 同梱の Wrangler がローカル実行で対応する最新の日付であるため |
+| 404 の本文 | `Not found` | Hono の既定の応答 | Hono に任せるため |
+| Rerank のスコア | 候補に持たせる | 持たせない | 使う処理が無いため |
+| Workers AI が本文の無い回答を返したとき | `answer` の無い応答を 200 で返す | 500 | 本文の無い回答を成功として返さないため |
 
 `.env` の変数名を変えたのは、Wrangler がプロジェクト直下の `.env` を読むからである。
 Wrangler は `CF_API_TOKEN` を自身の API トークン（`CLOUDFLARE_API_TOKEN` の旧名）として扱う。

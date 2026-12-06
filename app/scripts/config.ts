@@ -44,7 +44,7 @@ export function wranglerConfig(config: Config) {
   return {
     name: `${config.name}-rag`,
     main: 'app/src/worker.ts',
-    compatibility_date: '2026-12-01',
+    compatibility_date: '2026-12-06',
     compatibility_flags: ['nodejs_compat'],
     ai: { binding: 'AI', remote: true },
     vectorize: config.indexes.map(index => ({ binding: index.binding, index_name: index.vectorize, remote: true })),

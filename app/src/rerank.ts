@@ -6,6 +6,7 @@ export async function rerank(env: Env, query: string, hits: Hit[]) {
   if (!unique.length) return []
   const contexts = unique.map(hit => ({ text: `${hit.metadata.path}\n${hit.metadata.text}` }))
   const input = { query, contexts, top_k: CONFIG.rerankTopK }
-  const { response = [] } = await env.AI.run(CONFIG.reranker, input)
+  const { response } = await env.AI.run(CONFIG.reranker, input)
+  if (!response) throw new Error('Rerank failed')
   return response.map(ranked => unique[ranked.id!])
 }

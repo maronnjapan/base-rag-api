@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
+import type { Authorize } from '../src/auth.ts'
 import { CONFIG, type Env, type Index } from '../src/config.ts'
 import app, { createApp } from '../src/worker.ts'
 
@@ -89,12 +90,12 @@ test('API キーが一致しないリクエストと不正な query は、推論
 })
 
 test('API の実行可否を判定する関数は createApp で差し替えられる', async () => {
-  const { env } = fixture()
+  const { env, runs } = fixture()
   const seen: string[] = []
   // DPoP のような方式を想定し、判定関数がメソッド・URL・任意のヘッダーを読んで独自の拒否応答を返せることを確かめる。
   const proofOnly = createApp(async (request, bindings) => {
     seen.push(`${request.method} ${request.url} ${bindings === env}`)
-    if (request.headers.has('DPoP')) return
+    if (request.headers.has('DPoP')) return true
     return new Response('Unauthorized', { status: 401, headers: { 'WWW-Authenticate': 'DPoP algs="ES256"' } })
   })
   const denied = await post(env, { Authorization: 'Bearer test-key' }, '{}', proofOnly)
@@ -102,6 +103,11 @@ test('API の実行可否を判定する関数は createApp で差し替えら�
   assert.equal(denied.headers.get('WWW-Authenticate'), 'DPoP algs="ES256"')
   assert.equal((await post(env, { DPoP: 'proof' }, '{}', proofOnly)).status, 400)
   assert.deepEqual(seen, ['POST http://localhost/rag true', 'POST http://localhost/rag true'])
+
+  // 型検査を通らずに true を返し忘れた関数が渡されても、許可にはならない。
+  const forgetful = createApp((async () => undefined) as unknown as Authorize)
+  assert.equal((await post(env, {}, undefined, forgetful)).status, 404)
+  assert.deepEqual(runs, [])
 })
 
 test('根拠が不足したら同じ質問ベクトルで未検索の Index を 1 回だけ追加検索し、SPEC §27 の形式で返す', async t => {
@@ -167,4 +173,10 @@ test('処理中のエラーは詳細を返さず 500 にする', async t => {
   assert.equal(response.status, 500)
   assert.deepEqual(await response.json(), { error: 'RAG request failed' })
   assert.match(String(logged.mock.calls[0].arguments[0]), /Workers AI is unavailable/)
+
+  // Reranker の応答に順位が無い場合も、資料不足として扱わずにエラーにする (SPEC §38)。
+  const broken = fixture()
+  Object.assign(broken.env.AI, { run: async (model: string) => model === CONFIG.embedding ? { data: [vector] } : {} })
+  assert.equal((await post(broken.env)).status, 500)
+  assert.match(String(logged.mock.calls[1].arguments[0]), /Rerank failed/)
 })

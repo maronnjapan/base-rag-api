@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process'
+import { join } from 'node:path'
 import { CONFIG } from '../src/config.ts'
 
 /**
@@ -19,7 +20,9 @@ export async function embed(text: string[]): Promise<number[][]> {
   return json.result.data
 }
 
+const bin = join(import.meta.dirname, '../../node_modules/wrangler/bin/wrangler.js')
+
 /** Wrangler を実行し、成功したかを返す。Vectorize の操作には wrangler login の認証を使う (SPEC §10)。 */
 export function wrangler(args: string[], stdio: 'inherit' | 'ignore' = 'inherit') {
-  return spawnSync('pnpm', ['exec', 'wrangler', ...args], { stdio }).status === 0
+  return spawnSync(process.execPath, [bin, ...args], { stdio }).status === 0
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { classify } from '../scripts/classify.ts'
@@ -65,6 +65,13 @@ test('splitFiles は指定ディレクトリ配下の対象ファイルを集め
     id: createHash('sha256').update(JSON.stringify(['repo', 'README.md', text])).digest('hex'),
     metadata: { repository: 'repo', commit: undefined, kind: 'docs', path: 'README.md', text },
   })
+
+  // ディレクトリのシンボリックリンクを include で名指ししても、root の外にあるファイルは集めない。
+  mkdirSync(join(config.dir, 'outside'))
+  writeFileSync(join(config.dir, 'outside/secret.md'), '# Secret')
+  symlinkSync(join(config.dir, 'outside'), join(config.root, 'linked'))
+  const named = await splitFiles({ ...config, include: [...config.include, 'linked/**/*.md'] })
+  assert.deepEqual(named.map(({ metadata }) => metadata.path), chunks.map(({ metadata }) => metadata.path))
 })
 
 test('splitFiles は Git の履歴ではなくディレクトリ上の現在のファイルを読む', async t => {
@@ -107,7 +114,7 @@ test('include・exclude・classify を変えると、収集する場所・拡張
   const unknown = project(t, { 'README.md': '# Shop' }, { classify: () => 'guides' })
   await assert.rejects(splitFiles(unknown), /unknown index "guides": README\.md/)
   await assert.rejects(splitFiles({ ...unknown, include: ['docs/**/*.md'] }), /No files match include/)
-  await assert.rejects(splitFiles({ ...unknown, root: join(unknown.root, 'missing') }), /No files match include/)
+  await assert.rejects(splitFiles({ ...unknown, root: join(unknown.root, 'missing') }), /ENOENT/)
 })
 
 test('長いセクションは 1800 文字以内に追加分割し、10KiB を超える metadata は登録前に検出する', async t => {

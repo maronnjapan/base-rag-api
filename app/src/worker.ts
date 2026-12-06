@@ -7,8 +7,8 @@ import { rag } from './rag.ts'
 export function createApp(authorize: Authorize) {
   const app = new Hono<{ Bindings: Env }>()
   app.post('/rag', async c => {
-    const denied = await authorize(c.req.raw, c.env)
-    if (denied) return denied
+    const verdict = await authorize(c.req.raw, c.env)
+    if (verdict !== true) return verdict
     const body: unknown = await c.req.json().catch(() => null)
     const query = body && typeof body === 'object' && 'query' in body ? body.query : undefined
     if (typeof query !== 'string' || !query.trim() || query.length > 4000) return c.json({ error: 'Invalid query' }, 400)
