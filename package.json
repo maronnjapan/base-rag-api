@@ -1,0 +1,31 @@
+{
+  "name": "base-rag-api",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.18.0" },
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "dev": "wrangler dev --config wrangler.jsonc"
+  },
+  "dependencies": {
+    "@ai-sdk/anthropic": "^4.0.115",
+    "@ai-sdk/gateway": "^4.0.163",
+    "ai": "^7.0.128",
+    "hono": "^4.13.23"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261203.1",
+    "@langchain/textsplitters": "^1.0.2",
+    "@types/node": "^22.20.7",
+    "@types/picomatch": "^4.0.3",
+    "picomatch": "^4.0.7",
+    "remark": "^15.0.1",
+    "remark-gfm": "^4.0.1",
+    "remark-mdx": "^3.1.1",
+    "typescript": "~5.9.3",
+    "wrangler": "^4.171.0",
+    "zod": "^4.6.7"
+  }
+}
