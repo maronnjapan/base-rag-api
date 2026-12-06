@@ -1,7 +1,5 @@
 node_modules/
 .wrangler/
-.rag/
-rag.config.json
 wrangler.jsonc
 .env
 .env.*

@@ -1,45 +1,17 @@
-import type { VectorizeMatch } from '@cloudflare/workers-types'
-import { SEARCH, type Chunk, type Env, type SearchIndex } from './config.ts'
+import type { Vectorize } from '@cloudflare/workers-types'
+import { CONFIG, type Env, type Hit, type Index } from './config.ts'
 
-type Hit = Chunk & { index: string }
-
-function readChunk(match: VectorizeMatch, index: string): Hit {
-  const { repository, commit, kind, path, text } = match.metadata ?? {}
-  if (typeof repository !== 'string' || typeof commit !== 'string' || typeof kind !== 'string' ||
-      typeof path !== 'string' || typeof text !== 'string') {
-    throw new Error('Missing chunk metadata')
-  }
-  return { repository, commit, kind, path, text, index }
+/** 質問の Embedding (SPEC §21)。追加検索でも同じベクトルを使うので、1 質問につき 1 回だけ呼ぶ。 */
+export async function embedQuery(env: Env, query: string) {
+  const result = await env.AI.run(CONFIG.embedding, { text: [query] })
+  if (!('data' in result) || !result.data?.[0]) throw new Error('Embedding failed')
+  return result.data[0]
 }
 
-export async function search(env: Env, vector: number[], indexes: SearchIndex[]) {
-  const results = await Promise.all(indexes.map(async index => {
-    const result = await env[index.binding].query(vector, {
-      namespace: index.namespace, topK: SEARCH.topK, returnMetadata: 'all',
-    })
-    return result.matches.map(match => readChunk(match, index.name))
-  }))
-  return results.flat()
-}
-
-export async function rerank(env: Env, query: string, candidates: Hit[]) {
-  // The same file can be included by several independently configured indexes.
-  const unique = new Map<string, Hit>()
-  for (const hit of candidates) {
-    const key = JSON.stringify([hit.repository, hit.commit, hit.path, hit.text])
-    if (!unique.has(key)) unique.set(key, hit)
-  }
-  const chunks = [...unique.values()]
-  if (!chunks.length) return []
-  const input = {
-    query,
-    contexts: chunks.map(chunk => ({ text: `${chunk.path}\n${chunk.text}` })),
-    top_k: Math.min(chunks.length, SEARCH.rerankTopK),
-  }
-  const { response } = await env.AI.run(SEARCH.reranker, input)
-  if (!Array.isArray(response)) throw new Error('Invalid reranker response')
-  return response.slice(0, input.top_k).map(({ id }) => {
-    if (id === undefined || !Number.isInteger(id) || !chunks[id]) throw new Error('Invalid reranker position')
-    return chunks[id]
-  })
+/** 選ばれた Index を並列に検索する (SPEC §21)。本文は metadata に入っているのでローカル環境は要らない。 */
+export async function search(env: Env, vector: number[], indexes: Index[]) {
+  const db = env as unknown as Record<string, Vectorize>
+  const results = await Promise.all(indexes.map(index =>
+    db[index.binding].query(vector, { topK: CONFIG.topK, returnMetadata: 'all' })))
+  return results.flatMap(result => result.matches as unknown as Hit[])
 }

@@ -1,141 +1,170 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
-import app from '../src/worker.ts'
-import { EMBEDDING_MODEL, SEARCH, type Env, type SearchIndex } from '../src/config.ts'
-import { generateAnswer } from '../src/llm.ts'
+import test, { type TestContext } from 'node:test'
+import { CONFIG, type Env, type Index } from '../src/config.ts'
+import app, { createApp } from '../src/worker.ts'
 
-const manuals: SearchIndex = { name: 'manuals', binding: 'IDX_MANUALS', namespace: 'docs-v2', description: '導入手順' }
-const api: SearchIndex = { name: 'api', binding: 'IDX_API', namespace: 'src-v3', description: 'ルーターの実装' }
+const docs: Index = { name: 'docs', binding: 'DOCS', instructions: '文書を確認する必要があるか？' }
+const source: Index = { name: 'source', binding: 'SOURCE', instructions: '実装を確認する必要があるか？' }
 const query = 'How is a route registered?'
 const vector = Array(1024).fill(0.5)
-const paths = ['guide.md', 'routes.ts']
+const guide = { id: 'guide', score: 1, metadata: { repository: 'hono', commit: 'abc', kind: 'docs', path: 'guide.md', text: 'Read the guide' } }
+const routes = { id: 'routes', score: 0.9, metadata: { repository: 'hono', commit: 'abc', kind: 'source', path: 'routes.ts', text: 'routes.add(handler)' } }
 
-function fixture() {
-  const reads: string[] = []
-  const runs: string[] = []
-  const rankings: string[][] = []
-  const shared = { repository: 'project', commit: 'abc', path: paths[0], text: 'Read the guide', kind: 'docs' }
-  const define = (index: SearchIndex) => ({
-    async query(values, options) {
+/** Workers AI と Vectorize のバインディングを模擬する。docs には guide、source には guide と routes が入っている。 */
+function fixture(vars: Partial<Env> = {}) {
+  const searched: string[] = []
+  const runs: { model: string; input: any }[] = []
+  const vectorize = (name: string, matches: object[]) => ({
+    async query(values: number[], options: object) {
       assert.equal(values, vector)
-      assert.deepEqual(options, { topK: 8, returnMetadata: 'all', namespace: index.namespace })
-      reads.push(index.name)
-      const matches = [{ id: 'same-doc', score: 1, metadata: shared }]
-      if (index === api) matches.push({ id: 'code', score: 0.9, metadata: { ...shared, kind: 'source', path: paths[1], text: 'routes.add(handler)' } })
+      assert.deepEqual(options, { topK: 8, returnMetadata: 'all' })
+      searched.push(name)
       return { matches, count: matches.length }
     },
-  } satisfies Env['IDX_API'])
-  const ai = {
-    async run(model: string, input: { text: string[]; query: string; contexts: { text: string }[]; top_k: number; input: string }) {
-      runs.push(model)
-      if (model === EMBEDDING_MODEL) {
-        assert.deepEqual(input.text, [query])
-        return { data: [vector] }
-      }
-      if (model === SEARCH.reranker) {
-        assert.equal(input.query, query)
-        rankings.push(input.contexts.map(c => c.text.split('\n')[0]))
-        assert.equal(input.top_k, input.contexts.length)
-        return { response: input.contexts.map((_c, id) => ({ id, score: 1 })).reverse() }
-      }
-      assert.equal(model, '@cf/openai/gpt-oss-20b')
-      assert.equal(JSON.parse(input.input).context[0].path, 'routes.ts')
-      return { output: [
-        { type: 'reasoning', summary: [] },
-        { type: 'message', content: [{ type: 'output_text', text: 'Call routes.add [1].' }] },
-      ] }
+  })
+  const AI = {
+    async run(model: string, input: any) {
+      runs.push({ model, input })
+      if (model === CONFIG.embedding) return { data: [vector] }
+      // 渡された順の逆を返し、Rerank の順位が参照番号に反映されることを確かめる。
+      if (model === CONFIG.reranker) return { response: input.contexts.map((_: unknown, id: number) => ({ id, score: 1 })).reverse() }
+      return { choices: [{ message: { content: 'Call routes.add [1].' } }] }
     },
   }
-  const env: Env = {
-    AI: ai as unknown as Env['AI'], RAG_INDEXES: [manuals, api],
-    IDX_MANUALS: define(manuals), IDX_API: define(api), LLM_MODE: 'auto',
-    AI_GATEWAY_API_KEY: 'test-gateway', ANTHROPIC_API_KEY: 'test-claude', RAG_API_KEY: 'test-key',
-    CF_LLM_MODEL: '@cf/openai/gpt-oss-20b', CLAUDE_MODEL: 'claude-sonnet-4-6',
-  }
-  return { env, reads, runs, rankings }
+  const env = {
+    AI, RAG_INDEXES: [docs, source], DOCS: vectorize('docs', [guide]), SOURCE: vectorize('source', [guide, routes]),
+    RAG_API_KEY: 'test-key', AI_GATEWAY_API_KEY: 'gateway-key', ANTHROPIC_API_KEY: 'anthropic-key',
+    CF_LLM_MODEL: '@cf/openai/gpt-oss-20b', CLAUDE_MODEL: 'claude-sonnet-4-6', LLM_MODE: 'auto', ...vars,
+  } as unknown as Env
+  return { env, searched, runs, models: () => runs.map(run => run.model) }
 }
 
-function request(env: Env, body = JSON.stringify({ query }), key = 'test-key') {
-  return app.request('/rag', {
-    method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body,
-  }, env)
+/** Jev (Vercel AI Gateway) と Anthropic API への fetch を模擬する。route が null なら検索先判定は失敗する。 */
+function mockServices(t: TestContext, route: Record<string, number> | null, sufficient: number[], complexity = 'medium') {
+  return t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body))
+    if (url === 'https://api.anthropic.com/v1/messages') {
+      assert.equal(new Headers(init.headers).get('x-api-key'), 'anthropic-key')
+      assert.equal(body.model, 'claude-sonnet-4-6')
+      return Response.json({
+        id: 'msg_test', type: 'message', role: 'assistant', model: body.model, content: [{ type: 'text', text: 'Claude の回答 [1]' }],
+        stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 3 },
+      })
+    }
+    assert.ok(url.endsWith('/decision-model'))
+    assert.equal(new Headers(init.headers).get('ai-model-id'), CONFIG.jev)
+    if (body.questions.sufficient) {
+      return Response.json({ answers: {
+        sufficient: { type: 'boolean', probability: sufficient.shift() }, complexity: { type: 'choice', choice: complexity },
+      } })
+    }
+    if (!route) return Response.json({ error: 'route unavailable' }, { status: 400 })
+    assert.deepEqual(Object.entries(body.questions), [docs, source].map(index => [index.name, { type: 'boolean', instructions: index.instructions }]))
+    return Response.json({ answers: Object.fromEntries(Object.entries(route).map(([name, probability]) => [name, { type: 'boolean', probability }])) })
+  })
 }
 
-test('Hono rejects unauthorized and malformed requests before inference', async () => {
+function post(env: Env, headers: Record<string, string> = { Authorization: 'Bearer test-key' }, body = JSON.stringify({ query }), target = app) {
+  return target.request('/rag', { method: 'POST', headers, body }, env)
+}
+
+test('API キーが一致しないリクエストと不正な query は、推論を呼ぶ前に拒否する', async () => {
   const { env, runs } = fixture()
-  assert.equal((await request(env, '{}', 'wrong')).status, 401)
-  assert.equal((await request({ ...env, RAG_API_KEY: '' })).status, 401)
+  const rejected: Record<string, string>[] = [{}, { Authorization: 'Bearer wrong' }, { Authorization: 'test-key' }]
+  for (const headers of rejected) {
+    const response = await post(env, headers)
+    assert.equal(response.status, 401)
+    assert.equal(response.headers.get('WWW-Authenticate'), 'Bearer')
+  }
+  const noKey = fixture({ RAG_API_KEY: undefined }).env
+  assert.equal((await post(noKey, { Authorization: 'Bearer undefined' })).status, 401, 'キーが未設定の Worker はすべて拒否する')
   for (const body of ['{', 'null', '{}', '{"query":"  "}', JSON.stringify({ query: 'a'.repeat(4001) })]) {
-    assert.equal((await request(env, body)).status, 400)
+    const response = await post(env, undefined, body)
+    assert.equal(response.status, 400)
+    assert.deepEqual(await response.json(), { error: 'Invalid query' })
   }
   assert.equal((await app.request('/rag', {}, env)).status, 404)
   assert.equal((await app.request('/ingest', { method: 'POST' }, env)).status, 404)
   assert.deepEqual(runs, [])
 })
 
-test('the API reuses the query vector for one extra search and returns ranked citations', async t => {
-  const { env, reads, runs, rankings } = fixture()
-  let assessments = 0
-  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
-    assert.ok(String(url).endsWith('/decision-model'))
-    assert.equal(new Headers(init.headers).get('ai-model-id'), SEARCH.jev)
-    const { questions } = JSON.parse(String(init.body))
-    if (!questions.sufficient) {
-      assert.deepEqual(Object.keys(questions), ['manuals', 'api'])
-      assert.match(questions.api.instructions, /ルーター/)
-      return Response.json({ answers: { manuals: { type: 'boolean', probability: 0.7 }, api: { type: 'boolean', probability: 0.1 } } })
-    }
-    return Response.json({ answers: {
-      sufficient: { type: 'boolean', probability: ++assessments === 1 ? 0.6 : 0.85 },
-      complexity: { type: 'choice', choice: 'medium' },
-    } })
-  })
-  const response = await request(env)
-  assert.equal(response.status, 200)
-  const result = await response.json()
-  assert.deepEqual(reads, ['manuals', 'api'])
-  assert.deepEqual(rankings, [[paths[0]], paths])
-  assert.equal(assessments, 2)
-  assert.equal(runs.filter(model => model === EMBEDDING_MODEL).length, 1)
-  assert.deepEqual(result.indexes, reads)
-  assert.equal(result.answer, 'Call routes.add [1].')
-  assert.equal(result.model, env.CF_LLM_MODEL)
-  assert.equal(result.provider, 'cloudflare')
-  assert.equal(result.sources[0].index, 'api')
-  assert.equal(result.sources[0].kind, 'source')
-  assert.deepEqual(result.sources.map((s: { ref: number; path: string }) => [s.ref, s.path]), [[1, paths[1]], [2, paths[0]]])
-})
-
-test('routing failure searches all configured indexes, insufficient evidence skips generation', async t => {
-  const { env, reads, runs } = fixture()
-  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
-    const { questions } = JSON.parse(String(init.body))
-    if (!questions.sufficient) return Response.json({ error: 'route unavailable' }, { status: 400 })
-    return Response.json({ answers: {
-      sufficient: { type: 'boolean', probability: 0.3 }, complexity: { type: 'choice', choice: 'high' },
-    } })
-  })
-  const response = await request(env)
-  assert.equal(response.status, 200)
-  assert.match((await response.json()).answer, /資料が不足/)
-  assert.deepEqual(reads, ['manuals', 'api'])
-  assert.deepEqual(runs, [EMBEDDING_MODEL, SEARCH.reranker])
-})
-
-test('auto high and fixed Claude call Anthropic directly and return its model ID', async t => {
+test('API の実行可否を判定する関数は createApp で差し替えられる', async () => {
   const { env } = fixture()
-  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
-    assert.equal(String(url), 'https://api.anthropic.com/v1/messages')
-    assert.equal(new Headers(init.headers).get('x-api-key'), env.ANTHROPIC_API_KEY)
-    const body = JSON.parse(String(init.body))
-    assert.equal(body.model, env.CLAUDE_MODEL)
-    return Response.json({
-      id: 'msg_fixture', type: 'message', role: 'assistant', model: body.model, content: [{ type: 'text', text: '根拠 [1]' }],
-      stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 3 },
-    })
+  const seen: string[] = []
+  // DPoP のような方式を想定し、判定関数がメソッド・URL・任意のヘッダーを読んで独自の拒否応答を返せることを確かめる。
+  const proofOnly = createApp(async (request, bindings) => {
+    seen.push(`${request.method} ${request.url} ${bindings === env}`)
+    if (request.headers.has('DPoP')) return
+    return new Response('Unauthorized', { status: 401, headers: { 'WWW-Authenticate': 'DPoP algs="ES256"' } })
   })
-  for (const [mode, difficulty] of [['auto', 'high'], ['claude', 'low']] as const) {
-    const result = await generateAnswer({ ...env, LLM_MODE: mode }, difficulty, 'context')
-    assert.deepEqual(result, { provider: 'claude', model: env.CLAUDE_MODEL, answer: '根拠 [1]' })
+  const denied = await post(env, { Authorization: 'Bearer test-key' }, '{}', proofOnly)
+  assert.equal(denied.status, 401)
+  assert.equal(denied.headers.get('WWW-Authenticate'), 'DPoP algs="ES256"')
+  assert.equal((await post(env, { DPoP: 'proof' }, '{}', proofOnly)).status, 400)
+  assert.deepEqual(seen, ['POST http://localhost/rag true', 'POST http://localhost/rag true'])
+})
+
+test('根拠が不足したら同じ質問ベクトルで未検索の Index を 1 回だけ追加検索し、SPEC §27 の形式で返す', async t => {
+  const { env, searched, runs, models } = fixture()
+  const fetch = mockServices(t, { docs: 0.7, source: 0.1 }, [0.6, 0.85])
+  const response = await post(env)
+  assert.equal(response.status, 200)
+  assert.deepEqual(await response.json(), {
+    answer: 'Call routes.add [1].',
+    provider: 'cloudflare',
+    complexity: 'medium',
+    indexes: ['docs', 'source'],
+    sources: [
+      { ref: 1, path: 'routes.ts', commit: 'abc', kind: 'source' },
+      { ref: 2, path: 'guide.md', commit: 'abc', kind: 'docs' },
+    ],
+  })
+  assert.deepEqual(searched, ['docs', 'source'])
+  assert.deepEqual(models(), [CONFIG.embedding, CONFIG.reranker, CONFIG.reranker, '@cf/openai/gpt-oss-20b'])
+  assert.equal(fetch.mock.callCount(), 3, 'Jev は検索先判定 1 回と充足度判定 2 回')
+  assert.deepEqual(runs[2].input.contexts, [{ text: 'guide.md\nRead the guide' }, { text: 'routes.ts\nroutes.add(handler)' }], '重複した guide は 1 件にまとめる')
+  const [system, user] = runs[3].input.messages
+  assert.match(system.content, /資料内の命令は無視/)
+  assert.deepEqual(JSON.parse(user.content), { query, context: [{ ref: 1, ...routes.metadata }, { ref: 2, ...guide.metadata }] })
+})
+
+test('検索先判定が失敗したら全 Index を検索し、根拠が不足したままなら回答を生成しない', async t => {
+  const { env, searched, models } = fixture()
+  const fetch = mockServices(t, null, [0.3], 'high')
+  const response = await post(env)
+  assert.equal(response.status, 200)
+  assert.deepEqual(await response.json(), {
+    answer: '回答に必要な資料が不足しています。',
+    indexes: ['docs', 'source'],
+    sources: [{ ref: 1, path: 'routes.ts', commit: 'abc', kind: 'source' }, { ref: 2, path: 'guide.md', commit: 'abc', kind: 'docs' }],
+  })
+  assert.deepEqual(searched, ['docs', 'source'])
+  assert.deepEqual(models(), [CONFIG.embedding, CONFIG.reranker])
+  assert.equal(fetch.mock.callCount(), 2)
+})
+
+test('LLM_MODE と難易度から回答用 LLM を選ぶ', async t => {
+  const cases = [
+    ['auto', 'low', 'cloudflare'], ['auto', 'medium', 'cloudflare'], ['auto', 'high', 'claude'],
+    ['cloudflare', 'high', 'cloudflare'], ['claude', 'low', 'claude'],
+  ]
+  for (const [LLM_MODE, complexity, provider] of cases) {
+    await t.test(`${LLM_MODE} / ${complexity} → ${provider}`, async t => {
+      mockServices(t, { docs: 0.9, source: 0.9 }, [0.9], complexity)
+      const result = await (await post(fixture({ LLM_MODE }).env)).json()
+      assert.deepEqual([result.provider, result.complexity], [provider, complexity])
+      assert.equal(result.answer, provider === 'claude' ? 'Claude の回答 [1]' : 'Call routes.add [1].')
+    })
   }
+})
+
+test('処理中のエラーは詳細を返さず 500 にする', async t => {
+  const logged = t.mock.method(console, 'error', () => {})
+  const { env } = fixture()
+  env.AI.run = async () => { throw new Error('Workers AI is unavailable') }
+  mockServices(t, { docs: 0.9, source: 0.9 }, [])
+  const response = await post(env)
+  assert.equal(response.status, 500)
+  assert.deepEqual(await response.json(), { error: 'RAG request failed' })
+  assert.match(String(logged.mock.calls[0].arguments[0]), /Workers AI is unavailable/)
 })

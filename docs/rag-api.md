@@ -1,162 +1,195 @@
-# Hono RAG API の実装ガイド
+# Hono RAG API の処理とテスト例
 
-`POST /rag` は質問を受け取り、対象リポジトリのどのコミットの、どのファイルを根拠にしたかを添えて回答する。たとえば、ガイドに「ルートを登録できる」としか書かれていなければ、実装も検索して呼び出すべき関数を特定する。この一連の判断を担当するのが `rag()` である。検索するデータの作り方は別章で扱う。[全体構成とデータ登録](./architecture.md)
+`POST /rag` は質問を受け取り、回答と、回答用の LLM に渡した資料の一覧を返す。
+処理の順序と閾値は [SPEC.md](../SPEC.md) の §18 から §27 のとおりである。
+検索するデータの作り方は [全体構成とデータ登録](./architecture.md) にある。
 
-## 1. HTTP の入口
+## リクエストの受け付け
 
 ```http
 POST /rag HTTP/1.1
 Authorization: Bearer <RAG_API_KEY>
 Content-Type: application/json
 
-{"query":"How is a route registered?"}
+{"query":"ミドルウェアの内部実装について教えて"}
 ```
 
-Hono のハンドラーは、最初に Worker Secret の `RAG_API_KEY` を読み、`Authorization` ヘッダー全体を `Bearer <キー>` とタイミングセーフに比較する。認証後に JSON を解析し、`query` が文字列か、空白を除いて内容があるか、元の文字列の `length` が 4,000 以下かを検証する。長さは JavaScript の UTF-16 コード単位で数える。検証を通った質問を `trim()` して `rag(env, query)` に渡す。ここまでの処理で推論料金は発生しない。[HTTP ハンドラー](../app/src/worker.ts)
+`app/src/worker.ts` は次の順にリクエストを処理する。
 
-Worker が受け取る `env` のうち、`AI` は Workers AI のバインディング、`IDX_*` は個別の Vectorize インデックスへ接続するバインディングである。`RAG_INDEXES` は各検索先の `name`、`description`、`binding`、`namespace` を持つ配列。たとえば `api` を選ぶと `env[index.binding]` から物理インデックスを引き、そのリリースの `namespace` に検索範囲を絞る。対象 Git リポジトリへのファイルアクセスはセットアップ時に完了している。[Worker の型と検索定数](../app/src/config.ts) · [バインディングの生成](../app/scripts/config.ts)
+1. `POST /rag` 以外のリクエストに 404 を返す。
+2. 認可の判定関数を呼ぶ。関数が拒否の応答を返したら、それをそのまま返す。
+3. 本文を検証する。`query` が文字列で、空白以外の文字を含み、4000 文字以下でなければ 400 を返す。
+4. `rag()` を呼び、結果を JSON で返す。
 
-## 2. 質問から回答までの呼び出し順
+認可の判定は本文の検証と推論より前にあるので、拒否したリクエストは Workers AI や Jev を呼ばない。
+
+## 認可の判定関数を差し替える
+
+API の実行を許可するかどうかは、`app/src/auth.ts` の `Authorize` 型の関数が決める。
+
+```ts
+export type Authorize = (request: Request, env: Env) => Promise<Response | undefined>
+```
+
+関数は、許可するなら何も返さず、拒否するならクライアントへ返す `Response` を返す。
+`request` からはメソッド、URL、すべてのヘッダーを読める。
+`env` からは Worker の Secret とバインディングを読める。
+
+既定の `apiKey` は、`Authorization` ヘッダーの全体を `Bearer <RAG_API_KEY>` とタイミングセーフに比較する。
+`RAG_API_KEY` が未設定の Worker は、すべてのリクエストを拒否する。
+
+判定方法は `app/src/worker.ts` の最後の行で選ぶ。
+
+```ts
+export default createApp(apiKey)
+```
+
+DPoP のような送信者制約付きトークンだけを受け付けるには、その検証を行う関数を書き、`apiKey` と置き換える。
+次のコードは関数の形を示す例であり、`verify` の中身（アクセストークンの検証と、DPoP proof の署名、`htm`、`htu`、`jti`、`ath` の検証）はこのリポジトリに含まれていない。
+
+```ts
+// app/src/dpop.ts
+import type { Authorize } from './auth.ts'
+
+export const dpop: Authorize = async (request, env) => {
+  const token = request.headers.get('Authorization')?.match(/^DPoP (.+)$/)?.[1]
+  const proof = request.headers.get('DPoP')
+  if (token && proof && await verify(token, proof, request.method, request.url, env)) return
+  return new Response('Unauthorized', { status: 401, headers: { 'WWW-Authenticate': 'DPoP algs="ES256"' } })
+}
+```
+
+```ts
+// app/src/worker.ts
+export default createApp(dpop)
+```
+
+検証に使う Secret やバインディングを増やすときは、`app/src/config.ts` の `Env` に型を足す。
+KV のようなバインディングは、`app/scripts/config.ts` の `wranglerConfig` にも足す。
+
+## 質問から回答までの処理順
 
 ```mermaid
 sequenceDiagram
     participant C as 利用者
-    participant W as Hono Worker
+    participant W as Worker
     participant J as Jev
     participant A as Workers AI
     participant V as Vectorize
-    participant L as 回答モデル
+    participant L as 回答用 LLM
     C->>W: POST /rag
-    W->>J: 検索先を判定
-    J-->>W: 検索先ごとの必要確率
-    W->>A: 質問を埋め込み
-    A-->>W: 1,024 次元ベクトル
-    W->>V: 選んだ索引を並列検索
-    V-->>W: 本文・出典
-    opt 候補がある
-        W->>A: 候補を再ランキング
-        W->>J: 根拠・難易度を判定
+    W->>J: 検索先の判定
+    W->>A: 質問の Embedding
+    W->>V: 選んだ Index を並列に検索
+    W->>A: Rerank
+    W->>J: 充足度と難易度の判定
+    opt 資料が不足し、未検索の Index がある
+        W->>V: 残りの Index を同じベクトルで検索
+        W->>A: Rerank
+        W->>J: 充足度と難易度の判定
     end
-    opt 根拠不足・未検索先あり
-        W->>V: 同じベクトルで追加検索
-        W->>A: 候補があれば再ランキング
-        W->>J: 資料があれば再判定
-    end
-    alt 根拠が十分
-        W->>L: 質問と参照番号付き本文
-        L-->>W: 回答
-        W-->>C: 回答・モデル・出典
-    else 根拠が不足
-        W-->>C: 資料不足・検索先・出典
+    alt 資料が十分
+        W->>L: 質問と資料
+        W-->>C: 回答と資料の一覧
+    else 資料が不足
+        W-->>C: 資料不足の応答
     end
 ```
 
-図の「選択した回答モデル」は Workers AI または Anthropic の Claude。Jev は検索先・根拠・難易度を判定し、回答文は選ばれたモデルが生成する。入口から戻り値までの分岐を一つの関数で追える。[rag.ts の rag 関数](../app/src/rag.ts)
+`app/src/rag.ts` の `rag()` が、この順に各ファイルの関数を呼ぶ。
 
-### 検索先をどう選ぶか
+1. **検索先の判定**（`router.ts`）：Index ごとの問いを Jev に Boolean で判定させ、確率が 0.40 以上の Index をすべて選ぶ。該当が無いときと、判定の呼び出しが失敗したときは、すべての Index を選ぶ。
+2. **質問の Embedding**（`search.ts`）：質問を `@cf/baai/bge-m3` でベクトルにする。追加検索でも同じベクトルを使うので、呼び出しは 1 回である。
+3. **検索**（`search.ts`）：選んだ Index を並列に検索し、Index ごとに上位 8 件を取る。
+4. **Rerank**（`rerank.ts`）：ID が同じ候補を 1 件にまとめ、`@cf/baai/bge-reranker-base` で上位 6 件に絞る。
+5. **充足度と難易度の判定**（`assess.ts`）：資料だけで質問に答えられる確率と、回答に必要な推論の難易度を、1 回の呼び出しで Jev に判定させる。確率が 0.70 以上なら回答の生成に進む。
+6. **追加検索**（`rag.ts`）：資料が不足していて未検索の Index が残っていれば、残りを検索して候補に加え、4 と 5 をやり直す。追加検索は 1 回までである。
+7. **回答の生成**（`llm.ts`）：次の表で選んだ LLM に、質問と参照番号付きの資料を JSON で渡す。
 
-`route()` は `RAG_INDEXES` から `{ インデックス名: Boolean の質問 }` を組み立てる。質問文には設定した `description` が入る。Vercel AI SDK の `experimental_decide()` に Gateway の `decisionModel('typesafe-ai/jev')` と `state: { query }` を渡し、各インデックスを独立に判定する。必要確率が **0.40 以上**の検索先をすべて採用する。該当がゼロのときや検索先判定の呼び出しが失敗したときは、設定済みの全インデックスを検索する。[route と decisionModel](../app/src/jev.ts)
+| `LLM_MODE` | 難易度が `low`、`medium` | 難易度が `high` |
+| --- | --- | --- |
+| `auto` | Workers AI | Claude |
+| `cloudflare` | Workers AI | Workers AI |
+| `claude` | Claude | Claude |
 
-### 候補の取得と再ランキング
+`LLM_MODE` を固定しても、検索先と充足度の判定には Jev を使う。
+1 回の質問で呼び出す回数は、Jev が最大 3 回、Rerank が最大 2 回、回答の生成が最大 1 回になる。
 
-1. `rag()` が `@cf/baai/bge-m3` に `{ text: [query] }` を渡す。`embeddingVectors()` は、返ったベクトルが 1 件で、1,024 個の値がすべて有限数であることを確認する。
-2. `search()` が選択済みの各バインディングに `query(vector, { namespace, topK: 8, returnMetadata: 'all' })` を並列実行する。3 インデックスなら候補は最大 24 件。`readChunk()` が metadata から `repository, commit, kind, path, text` を取り出し、検索した論理名 `index` を添える。
-3. `rerank()` は `[repository, commit, path, text]` が同じ候補を一つにまとめる。複数インデックスに同じチャンクが入っていても、先に現れた候補の `index` が残る。質問と各候補の `path + 改行 + text` を `@cf/baai/bge-reranker-base` に渡し、返った順位で最大 **6 件**を取り出す。候補が空なら再ランキングの呼び出しを省く。
+検索件数と閾値は `app/src/config.ts` の `CONFIG` にある。
 
-ベクトル検索で候補を拾い、再ランキングで質問と本文を直接照合する。このため、回答時の参照順は各インデックスが返した類似度順と異なることがある。[埋め込みの検証](../app/src/config.ts) · [search と rerank](../app/src/search.ts)
+## 応答の形式
 
-| 識別子 | 何を指すか |
-| --- | --- |
-| Vectorize の `id` | 登録済みベクトルを識別する SHA-256 ハッシュ |
-| 再ランキングの `id` | その推論に渡した `contexts` 配列の位置。0 から数える |
-| レスポンスの `ref` | 最終順位に付けた参照番号。1 から数え、回答中の `[1]` などと対応する |
-
-### 根拠不足の扱い
-
-`assess()` は、質問と上位チャンクの本文・メタデータを `{ query, context }` として Jev に渡す。1 回の判定で `sufficient`（資料だけで主要な問いに答えられる確率）と `complexity`（必要な推論の難易度）を得る。十分とみなす閾値は **0.70 以上**。難易度の基準は、単一 API の説明なら `low`、複数資料の比較なら `medium`、複雑な不具合や設計判断なら `high`。候補が空なら、この判定自体を省く。[assess](../app/src/jev.ts)
-
-| 最初の検索結果 | `rag()` が続ける処理 |
-| --- | --- |
-| 根拠が十分 | 上位チャンクで回答生成に進む |
-| 根拠が不足、または候補が空で、未検索のインデックスがある | 残りのすべてを同じ質問ベクトルで検索する。初回の**全候補**と追加候補を合わせ、重複排除、再ランキング、充足度判定をやり直す |
-| 全検索先を調べても根拠が不足、または候補が空 | `answer` に「回答に必要な資料が不足しています。」を入れて HTTP 200 を返す |
-
-追加検索は最大 1 回。アプリケーション単位では質問の埋め込みは 1 回、再ランキングと充足度判定はそれぞれ最大 2 回、回答生成は最大 1 回になる。初回から全インデックスを検索した場合はその結果で結論を出す。[再検索と停止条件](../app/src/rag.ts)
-
-### 回答モデルと参照の組み立て
-
-| `LLM_MODE` | 回答生成先 |
-| --- | --- |
-| `auto` | `low`・`medium` は Workers AI、`high` は Claude |
-| `cloudflare` | すべての難易度で Workers AI |
-| `claude` | すべての難易度で Claude |
-
-固定モードでも Jev は検索先と根拠を判定する。`rag()` は最終チャンクそれぞれに参照番号を振り、モデル用の `context` と利用者用の `sources` で番号をそろえる。モデルには `{ query, context }` の JSON を渡す。`context` は本文を含み、`sources` にはファイル情報を入れる。システム指示で資料中の命令を無視し、根拠を `[1]` の形式で示すよう求める。`sources` はモデルに渡した候補の一覧である。生成後にサーバーが確認するのは回答に空白以外の文字があることまでで、個々の主張は参照先の原文と照合できる。[プロンプトと sources の生成](../app/src/rag.ts)
-
-`generateAnswer()` の既定モデルは Workers AI の `@cf/openai/gpt-oss-20b` と Anthropic の `claude-sonnet-4-6`。GPT-OSS 20B/120B は `instructions` と `input` を送り、`output_text` またはメッセージ内の `output_text` 部分を読む。ほかの Workers AI チャットモデルは `messages` を送り、`response` または `choices[0].message.content` を読む。Claude は Anthropic アダプターの `generateText()` から直接呼ぶ。出力上限はいずれも 2,048 トークンで、空の回答はエラーとして扱う。[回答アダプター](../app/src/llm.ts)
-
-## 3. テストで一つの応答を再現する
-
-以下は同梱テストの固定データを使った追跡例。リポジトリ名 `project`、コミット `abc`、モデルのスコアはテスト用の値である。セットアップで依存関係を導入した後、リポジトリのルートで実行できる。外部の認証情報は不要。[Worker のテスト](../app/test/worker.test.ts)
-
-```sh
-node --test --test-name-pattern='reuses the query vector' app/test/worker.test.ts
-```
-
-| 段階 | 質問 `How is a route registered?` で実際にテストする値 |
-| --- | --- |
-| ルーティング | `manuals = 0.7`、`api = 0.1`。まず `manuals` を検索 |
-| 最初の判定 | `guide.md` のみ。充足度 `0.60` なので `api` を追加 |
-| 再ランキング | `api` にもある `guide.md` の重複を除き、`routes.ts`、`guide.md` の順に並べる。質問の埋め込みは 1 回のまま |
-| 最終判定 | 充足度 `0.85`、難易度 `medium`。`auto` が Workers AI を選ぶ |
-| 参照 | モデルに渡す `routes.ts` が `ref: 1`。回答の `[1]` と次の `sources[0]` が対応 |
+資料が十分なときの応答は次の形になる。
 
 ```json
 {
   "answer": "Call routes.add [1].",
   "provider": "cloudflare",
-  "model": "@cf/openai/gpt-oss-20b",
   "complexity": "medium",
-  "indexes": ["manuals", "api"],
+  "indexes": ["docs", "source"],
   "sources": [
-    {"ref": 1, "repository": "project", "commit": "abc", "kind": "source", "path": "routes.ts", "index": "api"},
-    {"ref": 2, "repository": "project", "commit": "abc", "kind": "docs", "path": "guide.md", "index": "manuals"}
+    { "ref": 1, "path": "routes.ts", "commit": "abc", "kind": "source" },
+    { "ref": 2, "path": "guide.md", "commit": "abc", "kind": "docs" }
   ]
 }
 ```
 
-`indexes` は実際に検索した論理インデックスの一覧。`sources[].kind` は資料の種類、`sources[].index` はその候補を取得した論理名を表す。実リポジトリでは `git show <commit>:<path>` で引用元の版を開ける。全候補が空だった場合の応答は、たとえば次の形になる。
+| フィールド | 内容 |
+| --- | --- |
+| `answer` | 回答。`[1]` のような番号は `sources` の `ref` に対応する |
+| `provider` | 回答を生成したサービス。`cloudflare` か `claude` |
+| `complexity` | Jev が判定した難易度。`low`、`medium`、`high` のいずれか |
+| `indexes` | 検索した Index 名 |
+| `sources` | 回答用の LLM に渡した資料。`kind` は Index 名で、`commit` は登録時に記録されていた場合だけ入る |
+
+`sources` は LLM に渡した資料の一覧であり、そのすべてが回答の根拠に使われたとは限らない。
+
+追加検索のあとも資料が不足しているときは、回答を生成せずに次の形を HTTP 200 で返す。
+この応答に `provider` と `complexity` は入らない。
 
 ```json
 {
   "answer": "回答に必要な資料が不足しています。",
-  "indexes": ["manuals", "api"],
-  "sources": []
+  "indexes": ["docs", "source"],
+  "sources": [
+    { "ref": 1, "path": "routes.ts", "commit": "abc", "kind": "source" },
+    { "ref": 2, "path": "guide.md", "commit": "abc", "kind": "docs" }
+  ]
 }
 ```
 
-資料不足でも最終候補があれば `sources` に入る。資料不足の応答に含まれるフィールドは `answer`、`indexes`、`sources` の三つである。
+## 失敗時の応答
 
-## 4. API クライアントから見える失敗
-
-| HTTP | 条件 | 応答 |
+| HTTP | 条件 | 本文 |
 | --- | --- | --- |
-| 401 | キー未設定、ヘッダー欠落、キーの不一致 | `{"error":"Unauthorized"}`。`WWW-Authenticate: Bearer` を付与 |
-| 400 | 認証済みで JSON 不正、`query` が不正または長すぎる | `{"error":"query must be a nonempty string of at most 4000 characters"}` |
-| 404 | ハンドラーが登録されていないメソッド・パス | Hono の既定の 404。データ登録はローカル CLI が担当 |
-| 500 | 埋め込み・Vectorize・再ランキング・充足度判定・回答生成の失敗、metadata 欠落など | `{"error":"RAG request failed"}` |
+| 401 | 認可の判定関数が拒否した。既定の `apiKey` では、キーが未設定、ヘッダーが無い、値が一致しない場合 | `Unauthorized`。`WWW-Authenticate: Bearer` ヘッダーが付く |
+| 400 | 本文が JSON でない。または `query` が文字列でない、空白だけ、4000 文字を超える | `{"error":"Invalid query"}` |
+| 404 | `POST /rag` 以外のリクエスト | Hono の既定の応答 |
+| 500 | Embedding、検索、Rerank、充足度の判定、回答の生成のいずれかが失敗した | `{"error":"RAG request failed"}` |
 
-Jev の検索先判定には全インデックス検索へのフォールバックがある。充足度判定でも Jev が失敗すると 500 になるため、Jev が全面的に利用不能な場合、このフォールバックだけでは回答を生成できない。資料不足の 200 は、検索が完了しても根拠を採用できなかったことを示す。[HTTP エラー処理](../app/src/worker.ts) · [Jev の呼び出し](../app/src/jev.ts)
+500 の応答に原因は含めず、エラーの内容は Worker のログに出力する。
 
-## 5. 変更したいときに読む場所
+検索先の判定だけは、失敗してもすべての Index を検索して処理を続ける。
+ただし、AI SDK が失敗した呼び出しを再試行するので、切り替えまでに時間がかかる。
+Jev が 503 を返し続ける状況をローカルの workerd で模擬したところ、3 回の呼び出しのあとに切り替わり、応答までに約 6 秒かかった。
 
-| 変更 | 実装と確認先 |
+## テストで処理を追う
+
+`app/test/worker.test.ts` は、Workers AI と Vectorize のバインディング、Jev と Anthropic への通信を模擬し、Hono にリクエストを渡して応答を確かめる。
+追加検索が起きる場合の処理は、次のテストで追える。
+
+```bash
+node --test --test-name-pattern='追加検索' app/test/worker.test.ts
+```
+
+このテストでは、`docs` に `guide.md`、`source` に `guide.md` と `routes.ts` のチャンクが入っている。
+
+| 段階 | テストで使う値と結果 |
 | --- | --- |
-| HTTP の入力制約、認証、エラー形式 | [worker.ts](../app/src/worker.ts) |
-| 検索先の選び方や十分とみなす基準 | [Jev の質問](../app/src/jev.ts) と [閾値](../app/src/config.ts) |
-| Top K、再ランキング、重複判定 | [検索定数](../app/src/config.ts) と [検索・順位付け](../app/src/search.ts) |
-| 追加検索の停止条件、引用情報、レスポンス形式 | [rag.ts](../app/src/rag.ts) |
-| 回答モデルの割り当て、新しい応答形式 | [llm.ts](../app/src/llm.ts) |
-| 質問から回答までの回帰確認 | [Hono にリクエストを渡し、外部サービスの応答を模擬するテスト](../app/test/worker.test.ts) |
+| 検索先の判定 | `docs` が 0.7、`source` が 0.1 なので、`docs` だけを検索する |
+| 1 回目の充足度 | 0.6 なので不足と判定し、未検索の `source` を追加で検索する |
+| Rerank | 両方の Index から返った `guide.md` を 1 件にまとめる。模擬の Reranker は渡された順の逆を返すので、順位は `routes.ts`、`guide.md` になる |
+| 2 回目の充足度 | 0.85 で十分、難易度は `medium` なので、Workers AI で回答を生成する |
+| 応答 | 前節の 1 つ目の JSON と同じ内容になる |
 
-型と全テストはルートの `pnpm check` と `pnpm test` で確認できる。実サービスを使う `pnpm dev` に必要な設定と認証情報は [README の開発手順](../README.md#開発時の検証) にある。
+同じファイルに、認可の判定関数の差し替え、検索先の判定の失敗、`LLM_MODE` ごとの LLM の選択、エラー時の応答のテストがある。

@@ -1,84 +1,58 @@
-import { relative, resolve, isAbsolute } from 'node:path'
-import { z } from 'zod'
-import type { IndexBinding, IndexKind, SearchIndex } from '../src/config.ts'
+import { join, resolve } from 'node:path'
 
-const testPaths = ['**/{__tests__,__snapshots__,test,tests,spec,specs}/**', '**/*.{test,spec}.*']
-const descriptions = {
-  source: '関数、型、依存関係と内部実装',
-  tests: 'テストでの期待値、境界条件と例外時の挙動',
-  docs: 'README、導入手順、利用方法と公開仕様',
+/** rag.config.ts に書くプロジェクトごとの設定。K は Index 名。 */
+export type RagConfig<K extends string = string> = {
+  /** プロジェクト名。Worker は `<name>-rag`、Vectorize Index は `<name>-<Index 名>` になる。 */
+  name: string
+  /** 収集元のディレクトリ。絶対パスか、rag.config.ts があるディレクトリからの相対パス。 */
+  root: string
+  /** 収集するファイル。root からの glob で、ディレクトリ・個別のファイル・拡張子を指定する。 */
+  include: string[]
+  /** 収集しないファイル。root からの glob。 */
+  exclude: string[]
+  /** Index 名と、その Index を検索する必要があるかを Jev が判定するための問い。 */
+  indexes: Record<K, string>
+  /** ファイルの相対パスから保存先の Index 名を決める。undefined を返したファイルは登録しない。 */
+  classify: (path: string) => K | undefined
+  /** 回答生成モデル。mode が auto なら Jev の難易度判定で切り替え、cloudflare・claude なら固定する。 */
+  llm: { mode: 'auto' | 'cloudflare' | 'claude'; cloudflare: string; claude: string }
 }
 
-export function defaultsFor(name: string, kind: IndexKind) {
-  return {
-    name, kind, description: `${name} — ${descriptions[kind]}`,
-    paths: kind === 'tests' ? [...testPaths] : ['.'],
-    exclude: kind === 'source' ? [...testPaths] : [],
-  }
+export const defineConfig = <K extends string>(config: RagConfig<K>) => config
+
+/** 設定から、各 Index のバインディング名・Vectorize Index 名・NDJSON の出力先を決める。dir は相対パスの基準。 */
+export function resolveConfig(config: RagConfig, dir: string) {
+  const indexes = Object.entries(config.indexes).map(([name, instructions]) => ({
+    name,
+    instructions,
+    binding: name.toUpperCase().replaceAll('-', '_'),
+    vectorize: `${config.name}-${name}`,
+    file: join(dir, 'data', `${name}.ndjson`),
+  }))
+  return { ...config, dir, root: resolve(dir, config.root), indexes }
+}
+export type Config = ReturnType<typeof resolveConfig>
+
+/** プロジェクト直下の rag.config.ts を読む。 */
+export async function loadConfig() {
+  const { default: config } = await import('../../rag.config.ts')
+  return resolveConfig(config, join(import.meta.dirname, '../..'))
 }
 
-export const kindSchema = z.enum(['source', 'tests', 'docs'])
-export const modeSchema = z.enum(['auto', 'cloudflare', 'claude'])
-export const nameSchema = z.string().regex(/^[a-z](?:[a-z0-9-]*[a-z0-9])?$/, 'Use lowercase letters, digits and internal hyphens')
-const pathRule = z.string().trim().min(1)
-  .refine(path => !isAbsolute(path) && !/^[A-Za-z]:|\\|\0/.test(path) && !path.split('/').includes('..'), 'Use paths relative to the repository root')
-  .transform(path => path.replace(/^(\.\/)+/, '').replace(/\/+$/, '') || '.')
-
-const indexSchema = z.object({
-  name: nameSchema,
-  kind: kindSchema,
-  description: z.string().trim().min(1).optional(),
-  paths: z.array(pathRule).min(1).optional(),
-  exclude: z.array(pathRule).optional(),
-}).strict().transform(index => {
-  const defaults = defaultsFor(index.name, index.kind)
+/** wrangler.jsonc の内容 (SPEC §10・§33)。 */
+export function wranglerConfig(config: Config) {
   return {
-    ...index,
-    description: index.description ?? defaults.description,
-    paths: index.paths ?? defaults.paths,
-    exclude: index.exclude ?? defaults.exclude,
-  }
-})
-
-export const projectSchema = z.object({
-  repository: z.string().trim().min(1),
-  worker: nameSchema,
-  indexes: z.array(indexSchema).min(1),
-  mode: modeSchema.default('auto'),
-  cloudflareModel: z.string().min(1).default('@cf/openai/gpt-oss-20b'),
-  claudeModel: z.string().min(1).default('claude-sonnet-4-6'),
-}).strict().superRefine((project, ctx) => {
-  const seen = new Set<string>()
-  for (const { name } of project.indexes) {
-    if (seen.has(name)) ctx.addIssue({ code: 'custom', message: `Duplicate index: ${name}` })
-    if (`${project.worker}-${name}`.length > 63) {
-      ctx.addIssue({ code: 'custom', message: `Vectorize index name exceeds 63 characters: ${project.worker}-${name}` })
-    }
-    seen.add(name)
-  }
-})
-export type Project = z.output<typeof projectSchema>
-export type IndexConfig = Project['indexes'][number]
-export type BuiltIndex = SearchIndex & { indexName: string; file: string; count: number }
-
-export function workerConfig(project: Project, indexes: BuiltIndex[], configDir: string) {
-  return {
-    name: project.worker,
-    main: relative(configDir, resolve(import.meta.dirname, '../src/worker.ts')),
+    name: `${config.name}-rag`,
+    main: 'app/src/worker.ts',
     compatibility_date: '2026-12-01',
     compatibility_flags: ['nodejs_compat'],
-    workers_dev: true,
     ai: { binding: 'AI', remote: true },
-    vectorize: indexes.map(i => ({ binding: i.binding, index_name: i.indexName, remote: true })),
+    vectorize: config.indexes.map(index => ({ binding: index.binding, index_name: index.vectorize, remote: true })),
     vars: {
-      RAG_INDEXES: indexes.map(({ name, binding, namespace, description }) => ({ name, binding, namespace, description })),
-      LLM_MODE: project.mode,
-      CF_LLM_MODEL: project.cloudflareModel,
-      CLAUDE_MODEL: project.claudeModel,
+      CF_LLM_MODEL: config.llm.cloudflare,
+      CLAUDE_MODEL: config.llm.claude,
+      LLM_MODE: config.llm.mode,
+      RAG_INDEXES: config.indexes.map(({ name, binding, instructions }) => ({ name, binding, instructions })),
     },
   }
-}
-
-export function bindingFor(name: string): IndexBinding {
-  return `IDX_${name.replaceAll('-', '_').toUpperCase()}`
 }

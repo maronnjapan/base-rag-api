@@ -1,48 +1,32 @@
-import type { Ai, Vectorize } from '@cloudflare/workers-types'
+import type { Ai } from '@cloudflare/workers-types'
 
-export const EMBEDDING_MODEL = '@cf/baai/bge-m3'
-export const DIMENSIONS = 1024
-export const SEARCH = {
-  topK: 8,
-  rerankTopK: 6,
+/** 検索件数や判定閾値などの共通設定 (SPEC §18)。embedding と dimensions は登録スクリプトも使う。 */
+export const CONFIG = {
+  embedding: '@cf/baai/bge-m3',
+  dimensions: 1024,
   reranker: '@cf/baai/bge-reranker-base',
   jev: 'typesafe-ai/jev',
+  topK: 8,
+  rerankTopK: 6,
   routeThreshold: 0.40,
   sufficientThreshold: 0.70,
 } as const
 
-export type IndexKind = 'source' | 'tests' | 'docs'
-export type Mode = 'auto' | 'cloudflare' | 'claude'
-export type IndexBinding = `IDX_${string}`
-export type SearchIndex = {
-  name: string
-  binding: IndexBinding
-  namespace: string
-  description: string
-}
-export type Chunk = {
-  repository: string
-  commit: string
-  kind: string
-  path: string
-  text: string
-}
+/** 検索先の Index。setup が rag.config.ts から wrangler.jsonc の vars.RAG_INDEXES に書き出す。 */
+export type Index = { name: string; binding: string; instructions: string }
+
+/** Vectorize の metadata に保存するチャンク (SPEC §7)。commit は収集元が Git リポジトリのときだけ入る。 */
+export type Chunk = { repository: string; commit?: string; kind: string; path: string; text: string }
+export type Hit = { id: string; metadata: Chunk }
+
+/** Worker のバインディング。このほかに、RAG_INDEXES[].binding の名前で Vectorize のバインディングが入る。 */
 export type Env = {
-  AI: Pick<Ai, 'run'>
-  RAG_INDEXES: SearchIndex[]
-  RAG_API_KEY: string
+  AI: Ai
+  RAG_INDEXES: Index[]
+  RAG_API_KEY?: string
   AI_GATEWAY_API_KEY: string
   ANTHROPIC_API_KEY?: string
-  LLM_MODE: Mode
   CF_LLM_MODEL: string
   CLAUDE_MODEL: string
-} & Record<IndexBinding, Pick<Vectorize, 'query'>>
-
-export function embeddingVectors(output: unknown, count: number): number[][] {
-  if (!output || typeof output !== 'object' || !('data' in output) ||
-      !Array.isArray(output.data) || output.data.length !== count ||
-      !output.data.every(v => Array.isArray(v) && v.length === DIMENSIONS && v.every(Number.isFinite))) {
-    throw new Error('BGE-M3 returned an invalid embedding batch')
-  }
-  return output.data
+  LLM_MODE: string
 }
