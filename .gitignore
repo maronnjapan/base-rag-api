@@ -1,0 +1,9 @@
+node_modules/
+.wrangler/
+wrangler.jsonc
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+data/
+repositories/
