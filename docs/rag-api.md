@@ -1,6 +1,7 @@
 # Hono RAG API の処理とテスト例
 
-この文書は、質問を受け取って回答を返す HTTP API の実装を説明する。
+このリポジトリは、設定ファイルに書いたディレクトリにあるファイルの内容をもとに、質問に回答する HTTP API の実装である。
+この文書は、その API が、質問を受け取ってから回答の文を返すまでの処理の実装を説明する。
 検索するデータを保存する処理の実装は [全体構成とデータ登録](./architecture.md) が、セットアップの手順は [README](../README.md) が説明する。
 
 TypeScript、Node.js、HTTP、JSON、Git、シェルを使ったことがある読者に向けて書いている。
@@ -12,11 +13,19 @@ TypeScript、Node.js、HTTP、JSON、Git、シェルを使ったことがある�
 
 ## API が行うこと
 
-API は、Cloudflare Workers で動く 1 つのプログラムである。
+大量のデータから学習した結果を使って、入力から出力を計算するプログラムを、**AI モデル**と呼ぶ。
+AI モデルのうち、文章を入力すると文章を出力するものを **LLM**（大規模言語モデル）と呼ぶ。
+この実装は、検索と、回答の文の生成に、AI モデルを使う。
+
+Cloudflare は、クラウドサービスを提供する事業者である。
 Cloudflare Workers は、プログラムを Cloudflare のサーバーで実行するサービスで、このサービスで動くプログラムを **Worker** と呼ぶ。
+この実装の API は、1 つの Worker である。
+Worker に HTTP リクエストを送るプログラムを、以降**クライアント**と呼ぶ。
 
 Worker が処理するリクエストは `POST /rag` だけである。
-利用者は、質問の文を本文の JSON の `query` に入れ、API キーを `Authorization` ヘッダーに入れて送る。
+API を呼び出すときに送る秘密の文字列を、**API キー**と呼ぶ。
+クライアントは、質問の文を本文の JSON の `query` に入れ、API キーを `Authorization` ヘッダーに入れて送る。
+Worker は、クライアントが送った API キーが、Worker に渡してある値と一致するリクエストだけを処理する。
 
 ```http
 POST /rag HTTP/1.1
@@ -26,36 +35,40 @@ Content-Type: application/json
 {"query":"ミドルウェアの内部実装について教えて"}
 ```
 
-Worker は、あらかじめ保存してあるファイルの内容から、質問に関係する文章を検索する。
-続いて、見つかった文章を LLM（大規模言語モデル）に渡して回答を生成させ、回答を JSON で返す。
-検索した文章を LLM に渡して回答させるこの方式を、RAG（Retrieval-Augmented Generation）と呼ぶ。
+Worker は、あらかじめ保存してあるファイルの内容から、質問と意味が近い文章を検索する。
+続いて、質問と、見つかった文章を LLM に入力し、LLM が出力した文章を回答の文として、JSON で返す。
+検索した文章を LLM に入力して回答の文を出力させるこの方式を、**RAG**（Retrieval-Augmented Generation）と呼ぶ。
+質問を受け取ってから回答の文を返すまでの処理を、以降**回答の処理**と呼ぶ。
 
-Worker は、HTTP リクエストの処理に、Web フレームワークの Hono を使う。
+HTTP リクエストを処理するプログラムを書くためのライブラリを、**Web フレームワーク**と呼ぶ。
+Worker は、HTTP リクエストの処理に、Hono という Web フレームワークを使う。
+この文書の題名の「Hono RAG API」は、Hono を使って実装した、RAG の方式の API という意味である。
 
 ## Worker が検索するデータ
 
 Worker が検索するデータは、手元のマシンで実行するスクリプトが、あらかじめ保存したものである。
-この保存の処理を**登録**と呼ぶ。
+この保存の処理を**登録**と呼び、登録を行うスクリプトを**登録のスクリプト**と呼ぶ。
 この節は、API の説明に必要な範囲で、保存されているデータの形を述べる。
 
 登録のスクリプトは、設定ファイル `rag.config.ts` に書いたディレクトリにあるファイルを、1800 文字以内の文章に分割する。
 分割した 1 つの文章を**チャンク**と呼ぶ。
 
-以降、このリポジトリに入っている `rag.config.ts` の内容を、同梱の設定と呼ぶ。
-同梱の設定は、Hono のリポジトリを置いたディレクトリを、ファイルを集めるディレクトリに指定している。
+以降、このリポジトリに入っている `rag.config.ts` の内容を、**同梱の設定**と呼ぶ。
+同梱の設定は、Hono のリポジトリを置いたディレクトリを、ファイルを集めるディレクトリにしている。
 このため、Hono という名前は、この文書に 2 つの役割で現れる。
-1 つは Worker が使う Web フレームワークで、もう 1 つは検索の対象にするファイルの例である。
+1 つは Worker が使う Web フレームワークで、もう 1 つは検索するファイルの例である。
 2 つの役割のあいだに依存関係は無い。
 
-スクリプトは、各チャンクを、AI モデルで**ベクトル**に変換する。
-ベクトルは、文章の意味を表す 1024 個の数値の配列である。
+登録のスクリプトは、各チャンクを、AI モデルで、文章の意味を表す 1024 個の数値の配列に変換する。
+この配列を**ベクトル**と呼ぶ。
 2 つのベクトルの近さは計算で求められ、意味が近い文章のベクトルどうしは近くなる。
 文章をベクトルに変換する処理を **Embedding** と呼ぶ。
 質問も同じ AI モデルでベクトルに変換すると、質問のベクトルに近いベクトルを持つチャンクを、質問と意味が近いチャンクとして取り出せる。
 
-スクリプトは、ベクトルを Vectorize に保存する。
-Vectorize は、Cloudflare が提供するベクトルデータベースで、保存したベクトルの中から、指定したベクトルに近いものを取り出せる。
-保存先は、文書、ソースコード、テストコードのような、ファイルの種類ごとに分かれている。
+Vectorize は、Cloudflare が提供するデータベースで、ベクトルを保存し、保存したベクトルの中から、指定したベクトルに近いものを取り出せる。
+登録のスクリプトは、ベクトルを Vectorize に保存する。
+保存先は、ファイルの種類ごとに分かれている。
+種類の一覧は、設定ファイルに書く。
 保存先の 1 つ 1 つを **Index** と呼ぶ。
 同梱の設定には、文書を保存する `docs`、ソースコードを保存する `source`、テストコードを保存する `tests` の 3 つの Index がある。
 この `docs`、`source`、`tests` のように、設定ファイルに書いた Index の名前を **Index 名**と呼ぶ。
@@ -69,93 +82,107 @@ Vectorize は、1 つのベクトルに、ID と、**metadata** と呼ぶ JSON �
 | `path` | チャンクのもとになったファイルのパス。設定ファイルに書いたディレクトリからの相対パスである |
 | `kind` | チャンクを保存した Index の Index 名 |
 | `repository` | 設定ファイルに書いたディレクトリの名前。同梱の設定では `hono` |
-| `commit` | 設定ファイルに書いたディレクトリが Git リポジトリのとき、登録した時点の `HEAD` のコミットの SHA。Git リポジトリでないときは、このフィールドは無い |
+| `commit` | 設定ファイルに書いたディレクトリが Git リポジトリの最上位のディレクトリであるとき、登録した時点の `HEAD` のコミットの SHA。そうでないときは、このフィールドは無い |
 
-ID は、`repository`、`path`、`text` の 3 つから計算した SHA-256 の 16 進表記である。
+ID は、ハッシュ値から作る。
+ハッシュ値は、任意の長さのデータから決まった長さの値を計算する関数が返す値で、同じデータからは、常に同じハッシュ値ができる。
+この実装は、256 ビットのハッシュ値を返す SHA-256 という関数を使う。
+ID は、`repository`、`path`、`text` の 3 つから計算した SHA-256 のハッシュ値を、16 進表記にした文字列である。
 このため、同じファイルの同じ本文から作ったチャンクは、どの Index に保存されていても同じ ID を持つ。
 
-## 回答の処理が呼ぶモデル
+## 回答の処理が呼び出す AI モデル
 
-Worker は、質問に回答する処理の中で、次の 3 つのサービスにあるモデルを呼ぶ。
+Worker は、回答の処理の中で、次の 3 つのサービスにある AI モデルを呼び出す。
 
-- Workers AI：Cloudflare が提供する、AI モデルの実行サービス。
-- Anthropic の API：Anthropic の LLM である Claude を呼び出す API。
-- Vercel AI Gateway：複数の事業者の AI モデルを 1 つの API から呼び出せるサービス。
+- Workers AI：Cloudflare が提供する、AI モデルを実行するサービス。
+- Anthropic の API：事業者の Anthropic が提供する LLM である Claude を、呼び出す API。
+- Vercel AI Gateway：事業者の Vercel が提供するサービス。
+  複数の事業者の AI モデルを、1 つの API から呼び出せる。
 
-| モデル | モデルがあるサービス | 用途 |
+| AI モデル | AI モデルがあるサービス | 用途 |
 | --- | --- | --- |
-| `@cf/baai/bge-m3` | Workers AI | 質問の Embedding。登録のスクリプトがチャンクの Embedding に使うモデルと同じである |
+| `@cf/baai/bge-m3` | Workers AI | 質問の Embedding。登録のスクリプトがチャンクの Embedding に使う AI モデルと同じである |
 | `@cf/baai/bge-reranker-base` | Workers AI | 検索で得たチャンクを、質問との関連が強い順に並べ替える |
-| `@cf/openai/gpt-oss-20b` | Workers AI | 回答の生成 |
-| `claude-sonnet-4-6` | Anthropic の API | 回答の生成 |
+| `@cf/openai/gpt-oss-20b` | Workers AI | 回答の文の生成 |
+| `claude-sonnet-4-6` | Anthropic の API | 回答の文の生成 |
 | `typesafe-ai/jev` | Vercel AI Gateway | 検索する Index の選択、チャンクだけで質問に答えられるかの判定、回答に必要な推論の難易度の判定 |
 
-`typesafe-ai/jev` は、TypeSafe AI の判定用モデルで、以降 **Jev** と呼ぶ。
+`typesafe-ai/jev` は、事業者の TypeSafe AI が提供する判定用の AI モデルで、以降 **Jev** と呼ぶ。
 Jev は文章を生成しない。
 問いと、判断の材料になるデータを渡すと、問いに対する確率か選択肢を返す。
 
-回答を生成するモデルは 2 つあり、Worker は質問ごとにどちらか 1 つを選ぶ。
-同梱の設定では、Jev が難易度を高いと判定した質問に `claude-sonnet-4-6` を、それ以外の質問に `@cf/openai/gpt-oss-20b` を選ぶ。
-この 2 つのモデル名は、設定ファイルの `llm.cloudflare` と `llm.claude` に書いた値である。
+回答の文を生成する LLM は 2 つあり、Worker は質問ごとにどちらか 1 つを選ぶ。
+設定ファイルの `llm.cloudflare` という項目に Workers AI の LLM の名前を、`llm.claude` という項目に Claude の名前を書く。
+同梱の設定では、`llm.cloudflare` が `@cf/openai/gpt-oss-20b` で、`llm.claude` が `claude-sonnet-4-6` である。
+どちらを選ぶかの規則は、設定ファイルの `llm.mode` という項目に書く。
+同梱の設定の値は `auto` である。
+`auto` では、回答に必要な推論の難易度を Jev が高いと判定した質問に Claude を選び、それ以外の質問に Workers AI の LLM を選ぶ。
 
-## Worker が受け取る env
+## Worker に渡される設定値と秘密の値
+
+Worker の名前と、Worker に渡す値は、`wrangler.jsonc` という設定ファイルに書く。
+このファイルを読むのは、Cloudflare のコマンドラインツールである Wrangler である。
+この実装は、Wrangler を、次の 3 つの操作に使う。
+
+- 手元のマシンで Worker を起動する（`wrangler dev` コマンド）。
+- Worker を Cloudflare のサーバーに配置して、リクエストを受け取れる状態にする（`wrangler deploy` コマンド）。
+  この操作を**デプロイ**と呼ぶ。
+- 秘密の値を Cloudflare に保存する（`wrangler secret put` コマンド）。
 
 Cloudflare Workers は、Worker に HTTP リクエストを 1 つ渡すたびに、`env` というオブジェクトも渡す。
 `env` のプロパティには、次の 3 種類がある。
 
 - **バインディング**：Worker から Cloudflare のサービスを呼び出すためのオブジェクト。
+  呼び出すサービスと、プロパティの名前を、`wrangler.jsonc` に書く。
   この実装は、Workers AI のバインディングと、Vectorize の Index ごとのバインディングを使う。
-- **vars**：Worker の設定ファイルに書いた値。
+- **vars**：`wrangler.jsonc` に書いた値。
   秘密ではない値に使う。
 - **Secret**：API キーのような秘密の値。
-  Worker の設定ファイルには書かず、Cloudflare に登録する。
-
-Worker の設定ファイルは `wrangler.jsonc` という名前で、Wrangler が読む。
-Wrangler は、Cloudflare のコマンドラインツールで、Worker の起動、Worker のデプロイ、Secret の登録に使う。
-`env` に入れるバインディングと vars は、`wrangler.jsonc` に書く。
+  `wrangler.jsonc` には書かず、`wrangler secret put` コマンドで Cloudflare に保存する。
 
 この実装では、`wrangler.jsonc` を手で書かない。
 `setup.sh` というスクリプトが、`rag.config.ts` の内容から `wrangler.jsonc` を生成する。
-このため、`rag.config.ts` に書いた Index の一覧とモデル名は、`wrangler.jsonc` の vars を経由して、`env` のプロパティとして Worker に渡る。
+このため、`rag.config.ts` に書いた Index の一覧、LLM の選び方、LLM の名前は、`wrangler.jsonc` の vars を経由して、`env` のプロパティとして Worker に渡る。
 
 同梱の設定では、Worker は次の `env` を受け取る。
 
 | プロパティ | 種類 | 内容 |
 | --- | --- | --- |
-| `AI` | バインディング | Workers AI のバインディング。`env.AI.run(モデル名, 入力)` でモデルを実行する |
+| `AI` | バインディング | Workers AI のバインディング。`env.AI.run(AI モデルの名前, 入力)` で AI モデルを実行する |
 | `DOCS`、`SOURCE`、`TESTS` | バインディング | Index ごとの Vectorize のバインディング。`query(ベクトル, オプション)` メソッドで、その Index を検索する。プロパティの名前は、Index 名を大文字にし、`-` を `_` に置き換えたものである |
 | `RAG_INDEXES` | vars | Index の一覧を表す配列。各要素は、`name`（Index 名）、`binding`（その Index のバインディングのプロパティ名）、`instructions`（その Index を検索する必要があるかを Jev に判定させる問いの文）を持つ |
-| `LLM_MODE` | vars | 回答を生成するモデルの選び方。`auto`、`cloudflare`、`claude` のいずれか。同梱の設定では `auto` |
-| `CF_LLM_MODEL` | vars | Workers AI で回答を生成するときのモデル名 |
-| `CLAUDE_MODEL` | vars | Anthropic の API で回答を生成するときのモデル名 |
-| `RAG_API_KEY` | Secret | 利用者が送る API キーと比較する値 |
-| `AI_GATEWAY_API_KEY` | Secret | Vercel AI Gateway の API キー。Jev を呼ぶときに使う |
-| `ANTHROPIC_API_KEY` | Secret | Anthropic の API キー |
+| `LLM_MODE` | vars | 回答の文を生成する LLM の選び方で、設定ファイルの `llm.mode` の値である。`auto`、`cloudflare`、`claude` のいずれか。`cloudflare` は常に Workers AI の LLM を、`claude` は常に Claude を選ぶ。同梱の設定では `auto` |
+| `CF_LLM_MODEL` | vars | Workers AI の LLM の名前。設定ファイルの `llm.cloudflare` の値である |
+| `CLAUDE_MODEL` | vars | Claude の名前。設定ファイルの `llm.claude` の値である |
+| `RAG_API_KEY` | Secret | クライアントが送る API キーと比較する値 |
+| `AI_GATEWAY_API_KEY` | Secret | Vercel AI Gateway の API キー。Jev を呼び出すときに使う |
+| `ANTHROPIC_API_KEY` | Secret | Anthropic の API キー。Claude を呼び出すときに使う |
 
 Worker のコードには、Index 名も、Index のバインディングのプロパティ名も書いていない。
 Worker は、リクエストを処理するたびに `env.RAG_INDEXES` を読み、そこにある Index 名、プロパティ名、問いの文を使う。
 このため、`rag.config.ts` の Index を増やしても、減らしても、名前を変えても、Worker のコードは書き換えない。
 
 Secret を Worker に渡す方法は、Worker を動かす場所によって違う。
-Cloudflare にデプロイした Worker には、`wrangler secret put <名前>` コマンドで Cloudflare に登録した値が渡る。
+Cloudflare にデプロイした Worker には、`wrangler secret put <名前>` コマンドで Cloudflare に保存した値が渡る。
 `wrangler dev` コマンドで手元のマシンに起動した Worker には、`.dev.vars` というファイルに書いた値が渡る。
 
 ## リクエストを受け付けるコード
 
 Worker として最初に実行されるファイルは、`app/src/worker.ts` である。
-Cloudflare Workers は、このファイルが default export するオブジェクトの `fetch` メソッドを、HTTP リクエストごとに呼ぶ。
+Cloudflare Workers は、このファイルが default export するオブジェクトの `fetch` メソッドを、HTTP リクエストごとに呼び出す。
 Hono のアプリケーション（`new Hono()` で作るオブジェクト）は `fetch` メソッドを持つので、`worker.ts` は Hono のアプリケーションを default export している。
 
 アプリケーションは、`worker.ts` にある `createApp` という関数が作る。
-`createApp` は、引数として**認可の判定関数**を 1 つ受け取る。
-認可の判定関数は、HTTP リクエストと `env` を受け取り、そのリクエストに API の実行を許可するかどうかを返す関数である。
-その型 `Authorize` は、`app/src/auth.ts` にある。
+HTTP リクエストと `env` を受け取り、そのリクエストに API の実行を許可するかどうかを返す関数を、**認可の判定関数**と呼ぶ。
+`createApp` は、引数として認可の判定関数を 1 つ受け取る。
+認可の判定関数の型 `Authorize` は、`app/src/auth.ts` にある。
 
 ```ts
 export type Authorize = (request: Request, env: Env) => Promise<true | Response>
 ```
 
-認可の判定関数は、実行を許可するときは `true` を返し、拒否するときは利用者へ返す HTTP 応答（`Response` オブジェクト）を返す。
+認可の判定関数は、`Promise` を返す非同期の関数である。
+実行を許可するときは `true` を、拒否するときはクライアントへ返す HTTP 応答（`Response` オブジェクト）を、`Promise` の結果にする。
 
 `createApp` の全体は次のとおりである。
 
@@ -180,18 +207,18 @@ export function createApp(authorize: Authorize) {
 
 `app.post('/rag', ...)` に渡している関数を、以降**ハンドラー**と呼ぶ。
 ハンドラーの引数 `c` は、Hono がリクエストごとに作るオブジェクトである。
-`c.req.raw` は Web 標準の `Request` オブジェクトで、`c.env` は前節の `env` である。
+`c.req.raw` は Web 標準の `Request` オブジェクトで、`c.env` は「Worker に渡される設定値と秘密の値」の節の `env` である。
 
 リクエストは、次の順に処理される。
 以降、この番号を使って「手順 2」のように書く。
 
 1. Hono は、メソッドが `POST` でパスが `/rag` のリクエストだけを、ハンドラーに渡す。
    それ以外のリクエストには、Hono が HTTP 404 を返し、ハンドラーは実行されない。
-2. ハンドラーは、最初に `authorize` を呼ぶ。
+2. ハンドラーは、最初に `authorize` を呼び出す。
    `authorize` は、`createApp` が引数として受け取った認可の判定関数である。
    渡す引数は、`c.req.raw` と `c.env` である。
 3. `authorize` の戻り値が `true` でなければ、ハンドラーはその戻り値を HTTP 応答として返し、処理を終える。
-   ここで処理を終えたリクエストについては、本文の読み取りも、モデルの呼び出しも行われない。
+   ここで処理を終えたリクエストについては、本文の読み取りも、AI モデルの呼び出しも行われない。
 4. 戻り値が `true` のとき、ハンドラーは本文を JSON として読み、`query` プロパティを取り出す。
    次のいずれかに当てはまるときは、`{"error":"Invalid query"}` を HTTP 400 で返し、処理を終える。
    - 本文が JSON として読めない。
@@ -199,17 +226,21 @@ export function createApp(authorize: Authorize) {
    - `query` が文字列でない。
    - `query` が空白以外の文字を含まない。
    - `query` の `length` が 4000 を超える。
-5. ハンドラーは `rag(c.env, query)` を呼び、その戻り値を JSON にして HTTP 200 で返す。
-   `rag` は、質問から回答を作る関数で、`app/src/rag.ts` にある。
-6. 手順 2 から手順 5 のどこかで例外が発生すると、Hono は `app.onError` に渡した関数を呼ぶ。
+5. ハンドラーは `rag(c.env, query)` を呼び出し、その戻り値を JSON にして HTTP 200 で返す。
+   `rag` は、回答の処理を行う関数で、`app/src/rag.ts` にある。
+6. 手順 2 から手順 5 のどこかで例外が発生すると、Hono は `app.onError` に渡した関数を呼び出す。
    この関数は、例外を `console.error` でログに出力し、`{"error":"RAG request failed"}` を HTTP 500 で返す。
-   例外の内容は、利用者への応答には入れない。
+   例外の内容は、クライアントへの応答には入れない。
 
 ## 認可の判定を変える仕組み
 
-`worker.ts` の最後の行は、`createApp` に `apiKey` という関数を渡し、できたアプリケーションを default export している。
+`worker.ts` には、どの関数を認可の判定関数にするかを決めている行が、2 つある。
+1 つは import 文で、`app/src/auth.ts` から `apiKey` という関数を import している。
+もう 1 つは最後の行で、`createApp` に `apiKey` を渡し、できたアプリケーションを default export している。
 
 ```ts
+import { apiKey, type Authorize } from './auth.ts'
+// （この間の行は省略）
 export default createApp(apiKey)
 ```
 
@@ -235,46 +266,69 @@ export const apiKey: Authorize = async (request, env) => {
   最後の位置まで比較すれば、処理時間は、一致した文字数によって変わらない。
 - `true` を返さないときは、ステータスが 401、本文が `Unauthorized`、`WWW-Authenticate: Bearer` ヘッダーを持つ応答を返す。
 
-認可の判定の方法を変えるには、`Authorize` 型の関数を新しく書き、`createApp` に渡す関数を `apiKey` からその関数に変える。
-書き換えるのは `worker.ts` の最後の 1 行だけで、`createApp` の中と `rag` は書き換えない。
+認可の判定の方法を変えるには、`Authorize` 型の関数を新しく書き、`worker.ts` の上の 2 行を書き換える。
+import 文は、`apiKey` の代わりに、新しい関数を import するように書き換える。
+最後の行は、`createApp` に渡す関数を、`apiKey` から新しい関数に書き換える。
+`createApp` の中のコードと `rag` は書き換えない。
+書き換えたあとのコードの例は、「判定を別の方式（DPoP）の検証に変える例」の節に示す。
 
-この 1 行の変更で判定の方法が変わる理由は、次のとおりである。
+この書き換えで判定の方法が変わる理由は、次のとおりである。
 `createApp` は、渡された関数を、`authorize` という名前の引数として受け取る。
-ハンドラーは、手順 2 で `authorize(c.req.raw, c.env)` を呼ぶ。
+ハンドラーは、手順 2 で `authorize(c.req.raw, c.env)` を呼び出す。
 ハンドラーのコードに、`apiKey` という名前は現れない。
-したがって、`createApp` に渡す関数を変えると、手順 2 でハンドラーが呼ぶ関数が、渡した関数になる。
+したがって、`createApp` に渡す関数を変えると、手順 2 でハンドラーが呼び出す関数が、渡した関数になる。
 手順 3 のとおり、ハンドラーは、その関数が `true` を返したリクエストだけを手順 4 以降に進め、ほかのリクエストには、その関数が返した `Response` を返す。
 
-`Authorize` の戻り値の型は `Promise<true | Response>` なので、`true` も `Response` も返さない経路がある関数は、型検査（`pnpm check`）でエラーになる。
+`Authorize` の戻り値の型は `Promise<true | Response>` なので、`true` も `Response` も返さない経路がある関数は、TypeScript の型検査でエラーになる。
+この実装の型検査は、`pnpm check` というコマンド（pnpm は、Node.js のパッケージマネージャー）で実行する。
 型検査を通していない関数が `undefined` を返した場合も、手順 3 の条件（戻り値が `true` でない）に当てはまるので、手順 4 以降には進まない。
-このとき、ハンドラーは `undefined` を返し、Hono は HTTP 404 を返す。
+このとき、ハンドラーは `undefined` を返す。
+Hono は、ハンドラーが `Response` を返さなかったリクエストに、HTTP 404 を返す。
 
-### 判定を DPoP の検証に変える例
+認可の判定関数の中でリクエストの本文を読むときは、`request.clone()` で複製した `Request` から読む。
+`Request` の本文は 1 回しか読めないので、認可の判定関数が `request` から直接読むと、手順 4 でハンドラーが本文を読めなくなる。
+その場合、ハンドラーは、本文が JSON として読めないときと同じ `{"error":"Invalid query"}` を、HTTP 400 で返す。
 
-認可の判定関数には、API キーの比較より複雑な検証も書ける。
-この節は、DPoP という方式の検証を例にする。
+### 判定を別の方式（DPoP）の検証に変える例
 
-DPoP（RFC 9449）は、アクセストークンを使えるクライアントを、特定の秘密鍵を持つクライアントに限る方式である。
-アクセストークンは、API を呼び出す権限を表す文字列で、認可サーバーがクライアントに発行する。
-認可サーバーは、アクセストークンを発行するときに、クライアントの公開鍵のハッシュ値を記録する。
+認可の判定関数には、API キーの比較より多くの入力を使う検証も書ける。
+この節は、DPoP（RFC 9449）という方式の検証を例にする。
+
+DPoP の説明に使う用語を、先に述べる。
+同時に生成した、対になる 2 つのデータの一方を**秘密鍵**、もう一方を**公開鍵**と呼ぶ。
+秘密鍵は持ち主だけが持ち、公開鍵は他者に渡す。
+秘密鍵を使ってデータから計算した値を、**署名**と呼ぶ。
+署名が、ある公開鍵と対になる秘密鍵で作られたものかどうかは、その公開鍵を使って検証できる。
+秘密鍵を持たない者は、この検証に通る署名を作れない。
+JSON のデータに署名を付けて 1 つの文字列にしたものを、**JWT**（JSON Web Token）と呼ぶ。
+API を呼び出す権限を表す文字列を、**アクセストークン**と呼ぶ。
+アクセストークンをクライアントに発行するサーバーを、**認可サーバー**と呼ぶ。
+
+DPoP は、アクセストークンを使えるクライアントを、特定の秘密鍵を持つクライアントに限る方式である。
+認可サーバーは、アクセストークンを発行するときに、発行先のクライアントの公開鍵のハッシュ値を記録する。
 記録する場所は、アクセストークンの中か、認可サーバーの中である。
 
-JWT（JSON Web Token）は、JSON のデータに署名を付けて 1 つの文字列にしたものである。
-クライアントは、リクエストごとに、公開鍵と対になる秘密鍵で署名した JWT を、`DPoP` ヘッダーで送る。
-この JWT を DPoP proof と呼ぶ。
-DPoP proof には、クライアントの公開鍵、リクエストの HTTP メソッド（`htm`）、URL（`htu`）、アクセストークンのハッシュ値（`ath`）、proof ごとに異なる ID（`jti`）が入っている。
+クライアントは、API を呼び出すリクエストごとに、2 つのヘッダーを送る。
+1 つは `Authorization` ヘッダーで、値は `DPoP <アクセストークン>` である。
+もう 1 つは `DPoP` ヘッダーで、値は、クライアントが自身の秘密鍵で署名した JWT である。
+`DPoP` ヘッダーで送る JWT を、**DPoP proof** と呼ぶ。
+DPoP proof には、クライアントの公開鍵、リクエストの HTTP メソッド（`htm`）、URL（`htu`）、アクセストークンのハッシュ値（`ath`）、proof ごとに異なる ID（`jti`）、proof を作った時刻（`iat`）が入っている。
 
-サーバーが検証する項目のうち、主なものは次の 3 つである。
+API を提供するサーバー（この実装では Worker）が検証する項目のうち、主なものは次の 3 つである。
 
 - DPoP proof の署名を、proof に入っている公開鍵で検証できる。
-- `htm`、`htu`、`ath` が、実際のリクエストの HTTP メソッド、URL、アクセストークンと一致する。
+- `htm` と `htu` が、実際のリクエストの HTTP メソッドと URL に一致し、`ath` が、`Authorization` ヘッダーで送られたアクセストークンのハッシュ値に一致する。
 - proof に入っている公開鍵のハッシュ値が、認可サーバーがそのアクセストークンについて記録したハッシュ値と一致する。
 
-アクセストークンを盗んだ第三者は、秘密鍵を持たないので、この検証を通る DPoP proof を作れない。
-このように、使える者を特定の送信者に限ったトークンを、送信者制約付きトークンと呼ぶ。
+アクセストークンを盗んだ第三者は、発行先のクライアントの秘密鍵を持たないので、3 つの項目のすべてに通る DPoP proof を作れない。
+第三者が自分の公開鍵を proof に入れると、3 つ目の項目に通らない。
+発行先のクライアントの公開鍵を proof に入れると、対になる秘密鍵が無いので、1 つ目の項目に通る署名を作れない。
+このように、使えるクライアントを特定のクライアントに限ったアクセストークンを、**送信者制約付きトークン**と呼ぶ。
 
 DPoP の検証に必要な入力は、HTTP メソッド、URL、`Authorization` ヘッダー、`DPoP` ヘッダーと、検証に使う設定値である。
-認可の判定関数は、これらをすべて引数から読める。
+検証に使う設定値の例は、認可サーバーの公開鍵である。
+アクセストークンが JWT のときは、アクセストークンの署名を、認可サーバーの公開鍵で検証する。
+認可の判定関数は、これらの入力をすべて引数から読める。
 
 - 第 1 引数の `request` は、Web 標準の `Request` オブジェクトである。
   `request.method` で HTTP メソッドを、`request.url` で URL を、`request.headers` ですべてのヘッダーを読める。
@@ -286,7 +340,7 @@ DPoP の検証に必要な入力は、HTTP メソッド、URL、`Authorization` 
 このため、`WWW-Authenticate: DPoP algs="ES256"` のような、方式ごとに決まったヘッダーを返せる。
 
 次のコードは、DPoP を検証する認可の判定関数の形を示す例である。
-`verify` 関数（アクセストークンと DPoP proof の検証）は、このリポジトリには無い。
+`app/src/dpop.ts` というファイルと、コードの中の `verify` 関数（アクセストークンと DPoP proof の検証）は、このリポジトリには無い。
 
 ```ts
 // app/src/dpop.ts
@@ -300,10 +354,13 @@ export const dpop: Authorize = async (request, env) => {
 }
 ```
 
-この関数を使うには、`worker.ts` の最後の行を次のように変える。
+この関数を使うには、`worker.ts` の 2 行を次のように書き換える。
 
 ```ts
 // app/src/worker.ts
+import type { Authorize } from './auth.ts'
+import { dpop } from './dpop.ts'
+// （この間の行は省略）
 export default createApp(dpop)
 ```
 
@@ -325,51 +382,48 @@ export default createApp(dpop)
 3. 選んだ Index を検索する。
 4. 検索で得たチャンクを、質問との関連が強い順に並べ替えて、上位 6 件を残す。
 5. 残したチャンクだけで質問に答えられるかと、回答に必要な推論の難易度を判定する。
-6. 答えられないと判定したときは、段階 1 で選ばなかった Index を検索して、段階 4 と段階 5 をもう一度行う。
-7. 答えられると判定したときは、回答を生成する。
-   答えられないと判定したままのときは、回答を生成せず、`回答に必要な資料が不足しています。` という文を返す。
-
-`rag` が使うモデル名、件数、閾値は、`app/src/config.ts` の `CONFIG` という定数にある。
-
-| `CONFIG` のプロパティ | 値 | 意味 |
-| --- | --- | --- |
-| `jev` | `typesafe-ai/jev` | 段階 1 と段階 5 で呼ぶ Jev のモデル名 |
-| `routeThreshold` | 0.40 | 段階 1 で、Index を選ぶ確率の下限 |
-| `embedding` | `@cf/baai/bge-m3` | 段階 2 で呼ぶ、Embedding のモデル名 |
-| `topK` | 8 | 段階 3 で、1 つの Index から取り出すチャンクの件数の上限 |
-| `reranker` | `@cf/baai/bge-reranker-base` | 段階 4 で呼ぶ、並べ替えのモデル名 |
-| `rerankTopK` | 6 | 段階 4 で残すチャンクの件数の上限 |
-| `sufficientThreshold` | 0.70 | 段階 5 で、質問に答えられると判定する確率の下限 |
-| `dimensions` | 1024 | ベクトルを構成する数値の個数。セットアップのスクリプトが Index を作成するときに使う値で、`rag` は使わない |
+6. 段階 5 の判定が「答えられない」で、段階 1 で選ばなかった Index があるときは、選ばなかった Index も検索する。
+   段階 3 で得たチャンクと、ここで得たチャンクを合わせて段階 4 をやり直し、残したチャンクで段階 5 をやり直す。
+7. 残したチャンクが 1 件以上あり、最後に行った段階 5 の判定が「答えられる」のときは、回答の文を生成する。
+   残したチャンクが 0 件のときと、最後に行った段階 5 の判定が「答えられない」のときは、回答の文を生成せず、`回答に必要な資料が不足しています。` という文を回答の文にする。
 
 以下、段階ごとに、処理を行う関数と、その入力と出力を説明する。
 
-### Jev を呼ぶ共通の関数
+### Jev を呼び出す共通の関数
 
-段階 1 と段階 5 は、どちらも `app/src/jev.ts` の `judge(env, state, questions)` 関数を通して Jev を呼ぶ。
+段階 1 と段階 5 は、どちらも `app/src/jev.ts` の `judge(env, state, questions)` 関数を通して Jev を呼び出す。
 
 AI SDK は、Vercel が公開している、AI モデルを呼び出すための TypeScript のライブラリである。
-`judge` は、AI SDK の `experimental_decide` 関数を呼び、次の 3 つを渡す。
+`judge` は、AI SDK の `experimental_decide` 関数を呼び出し、次の 3 つを渡す。
 
-- モデル：Vercel AI Gateway にある `typesafe-ai/jev`。
+- AI モデル：Vercel AI Gateway にある `typesafe-ai/jev`。
   Vercel AI Gateway の認証には、`env.AI_GATEWAY_API_KEY` を使う。
 - `state`：判断の材料になるデータ。
 - `questions`：問いの一覧を表すオブジェクト。
-  キーが問いの名前で、値が問いの種類と問いの文である。
+  キーが問いの名前で、値が、問いの種類（`type`）と問いの文（`instructions`）を持つオブジェクトである。
 
 `judge` は、問いの名前をキーにし、Jev の答えを値にしたオブジェクトを返す。
 この実装が使う問いの種類は、次の 2 つである。
 
 | 問いの種類 | 意味 | Jev の答え |
 | --- | --- | --- |
-| `boolean` | 「はい」か「いいえ」で答える問い | 答えが「はい」である確率（`probability`）。0 から 1 までの数値 |
-| `choice` | 選択肢から 1 つを選ぶ問い | 選んだ選択肢の名前（`choice`） |
+| `boolean` | 「はい」か「いいえ」で答える問い | 答えが「はい」である確率（`probability`）。この実装は、この値を 0 から 1 までの数値として使う |
+| `choice` | 選択肢から 1 つを選ぶ問い。問いは、選択肢の名前と、選択肢ごとの基準の文（`criteria`）も持つ | 選んだ選択肢の名前（`choice`） |
+
+AI SDK は、失敗した呼び出しを、次の規則でやり直す。
+この規則は、導入している AI SDK（バージョン 7.1.1）のコードで確かめた。
+
+- 応答の HTTP ステータスが 408、409、429、500 以上のいずれかのときは、同じ呼び出しを 2 回までやり直す。
+  1 回目のやり直しの前に 2 秒、2 回目のやり直しの前に 4 秒待つ。
+  この秒数は、応答に `retry-after` ヘッダーが無いときの値である。
+  やり直しも失敗すると、`experimental_decide` は例外を投げる。
+- 応答の HTTP ステータスがそれ以外の失敗（たとえば 400）のときは、やり直さずに例外を投げる。
 
 ### 1. 検索する Index を選ぶ
 
 `app/src/router.ts` の `route(env, query)` が、`env.RAG_INDEXES` にある Index の中から、今回の質問で検索する Index を選ぶ。
 
-`route` は、`judge` を 1 回呼ぶ。
+`route` は、`judge` を 1 回呼び出す。
 `state` には質問（`{ query }`）を渡す。
 `questions` には、Index ごとに 1 つの `boolean` の問いを渡す。
 問いの名前は Index 名で、問いの文はその Index の `instructions` である。
@@ -390,18 +444,18 @@ AI SDK は、Vercel が公開している、AI モデルを呼び出すための
 
 ### 2. 質問をベクトルに変換する
 
-`app/src/search.ts` の `embedQuery(env, query)` が、`env.AI.run('@cf/baai/bge-m3', { text: [query] })` を呼び、質問のベクトルを得る。
+`app/src/search.ts` の `embedQuery(env, query)` が、`env.AI.run('@cf/baai/bge-m3', { text: [query] })` を呼び出し、質問のベクトルを得る。
 応答にベクトルが無いときは、`Embedding failed` というメッセージの例外を投げる。
 
 このベクトルは、段階 3 と段階 6 の両方の検索で使う。
-このため、1 つの質問で Embedding のモデルを呼ぶのは 1 回である。
+このため、1 つの質問で Embedding の AI モデルを呼び出すのは 1 回である。
 
 ### 3. 選んだ Index を検索する
 
-`app/src/search.ts` の `search(env, vector, indexes)` が、選んだ Index のそれぞれについて、Vectorize のバインディングの `query` メソッドを呼ぶ。
+`app/src/search.ts` の `search(env, vector, indexes)` が、選んだ Index のそれぞれについて、Vectorize のバインディングの `query` メソッドを呼び出す。
 バインディングは、Index の `binding` の値をプロパティ名にして、`env` から読む。
 同梱の設定で `docs` を検索するときは、`env.DOCS` を読む。
-複数の Index を選んだときは、すべての `query` を同時に呼び、すべての結果を待つ。
+複数の Index を選んだときは、すべての `query` を同時に呼び出し、すべての結果を待つ。
 
 `query` には、質問のベクトルと、`{ topK: 8, returnMetadata: 'all' }` を渡す。
 
@@ -409,7 +463,7 @@ AI SDK は、Vercel が公開している、AI モデルを呼び出すための
 - `returnMetadata: 'all'` は、各ベクトルの metadata のすべてのフィールドを返す指定である。
   この指定があるので、検索の結果に、チャンクの本文とパスが入る。
 
-`search` は、Index ごとの結果を 1 つの配列につないで返す。
+`search` は、Index ごとの結果を、選んだ Index の順に 1 つの配列につないで返す。
 配列の各要素は、ベクトルの ID（`id`）と metadata（`metadata`）を持つ。
 以降、この配列の要素を**候補**と呼ぶ。
 候補の件数の上限は、選んだ Index の数に 8 を掛けた値である。
@@ -422,11 +476,15 @@ AI SDK は、Vercel が公開している、AI モデルを呼び出すための
 `rerank` は、最初に、ID が同じ候補を 1 件にする。
 同じ ID の候補が複数あるのは、同じチャンクが複数の Index に保存されている場合である。
 たとえば、あるファイルを保存する Index を設定ファイルで変えてから登録し直すと、変える前の Index にも同じチャンクが残る。
-候補が 0 件のときは、モデルを呼ばずに、空の配列を返す。
+登録は、Vectorize にあるベクトルを削除しないからである。
+ID が同じ候補のうち `rerank` が残すのは、配列の中で最も後ろにある候補である。
+残した候補は、ID が同じ候補のうち最も前にあった候補の位置に置く。
+候補が 0 件のときは、AI モデルを呼び出さずに、空の配列を返す。
 
-次に、`env.AI.run('@cf/baai/bge-reranker-base', { query, contexts, top_k: 6 })` を呼ぶ。
-`contexts` は、候補ごとに、`metadata.path`、改行、`metadata.text` をこの順につないだ文字列を並べた配列である。
-このモデルは、質問と各文字列の関連の強さを計算し、関連が強い順に最大 6 件を返す。
+次に、`env.AI.run('@cf/baai/bge-reranker-base', { query, contexts, top_k: 6 })` を呼び出す。
+`contexts` は、候補ごとに 1 つのオブジェクトを並べた配列である。
+各オブジェクトの `text` プロパティに、`metadata.path`、改行、`metadata.text` をこの順につないだ文字列を入れる。
+この AI モデルは、質問と各文字列の関連の強さを計算し、関連が強い順に最大 6 件を返す。
 返される各要素は、`contexts` の中での位置を表す `id` を持つ。
 この `id` は、Vectorize の ID とは別の値である。
 
@@ -436,12 +494,13 @@ AI SDK は、Vercel が公開している、AI モデルを呼び出すための
 
 段階 3 と段階 4 は、順位の決め方が違う。
 段階 3 は、質問のベクトルとチャンクのベクトルの近さで、Index ごとに候補を選ぶ。
-段階 4 は、質問の文と候補の文をモデルに渡して関連の強さを計算させ、複数の Index から得た候補を 1 つの順位に並べる。
+段階 4 は、質問の文と候補の文を AI モデルに渡して関連の強さを計算させ、複数の Index から得た候補を 1 つの順位に並べる。
 
 ### 5. 資料だけで答えられるかと、回答の難易度を判定する
 
-`app/src/assess.ts` の `assess(env, query, hits)` が、`judge` を 1 回呼び、2 つの問いを同時に判定させる。
+`app/src/assess.ts` の `assess(env, query, hits)` が、`judge` を 1 回呼び出し、2 つの問いを同時に判定させる。
 `state` には、質問と、資料の metadata の配列を渡す（`{ query, context }`）。
+資料が 0 件のときも、`assess` は、`context` を空の配列にして `judge` を呼び出す。
 
 | 問いの名前 | 問いの種類 | 問いの文 |
 | --- | --- | --- |
@@ -457,10 +516,10 @@ AI SDK は、Vercel が公開している、AI モデルを呼び出すための
 | `high` | 複数ファイルの依存関係、複雑な内部処理、バグ原因、難しい設計判断 |
 
 以降、`sufficient` の答えの確率を**充足度**、`complexity` の答えの選択肢を**難易度**と呼ぶ。
-充足度が 0.70 以上のとき、`rag` は「資料は十分である」と判定する。
-0.70 未満のときは「資料は不足している」と判定する。
+充足度が 0.70 以上のとき、`rag` は「答えられる」と判定する。
+0.70 未満のときは「答えられない」と判定する。
 
-### 6. 資料が不足しているときに残りの Index を検索する
+### 6. 「答えられない」と判定したときに残りの Index を検索する
 
 `rag` は、次の 2 つの条件を両方満たすときに、追加の検索を行う。
 
@@ -471,7 +530,7 @@ AI SDK は、Vercel が公開している、AI モデルを呼び出すための
 
 1. 段階 1 で選ばなかった Index を、段階 2 のベクトルで検索する。
    処理は段階 3 と同じである。
-2. 段階 3 の候補と、いま得た候補を合わせて、Rerank する。
+2. 段階 3 の候補の後ろに、いま得た候補をつないで、Rerank する。
    処理は段階 4 と同じである。
 3. 新しい資料で、充足度と難易度を判定し直す。
    処理は段階 5 と同じである。
@@ -479,26 +538,27 @@ AI SDK は、Vercel が公開している、AI モデルを呼び出すための
 追加の検索は 1 回だけである。
 段階 1 ですべての Index を選んだときは、選ばなかった Index が無いので、追加の検索は行わない。
 
-ここまでの結果が次のどちらかに当てはまるとき、`rag` は回答を生成せず、資料が不足していることを伝える応答を返す。
+ここまでの結果が次のどちらかに当てはまるとき、`rag` は回答の文を生成せず、`回答に必要な資料が不足しています。` という文を回答の文にする。
 
 - 最後に判定した充足度が 0.70 未満である。
 - 資料が 0 件である。
 
-### 7. 回答を生成する
+### 7. 回答の文を生成する
 
-`rag` は、回答を生成するモデルを、`env.LLM_MODE` と難易度から選ぶ。
+資料が 1 件以上あり、最後に判定した充足度が 0.70 以上のとき、`rag` は回答の文を生成する。
+`rag` は、回答の文を生成する LLM を、`env.LLM_MODE` と難易度から選ぶ。
 
 | `LLM_MODE` | 難易度が `low` か `medium` のとき | 難易度が `high` のとき |
 | --- | --- | --- |
-| `auto` | Workers AI のモデル | Anthropic の API のモデル |
-| `cloudflare` | Workers AI のモデル | Workers AI のモデル |
-| `claude` | Anthropic の API のモデル | Anthropic の API のモデル |
+| `auto` | Workers AI の LLM | Claude |
+| `cloudflare` | Workers AI の LLM | Workers AI の LLM |
+| `claude` | Claude | Claude |
 
 `LLM_MODE` が `cloudflare` でも `claude` でもない値のときは、`auto` と同じ選び方になる。
-`LLM_MODE` を `cloudflare` か `claude` にしても、段階 1 と段階 5 では Jev を呼ぶ。
+`LLM_MODE` を `cloudflare` か `claude` にしても、段階 1 と段階 5 では Jev を呼び出す。
 
-`rag` は、選んだモデルに渡す 2 つの文字列を作る。
-1 つはユーザープロンプトで、LLM に答えさせる入力である。
+`rag` は、選んだ LLM に入力する 2 つの文字列を作る。
+1 つはユーザープロンプトで、LLM に答えさせる内容である。
 もう 1 つはシステムプロンプトで、回答のしかたの規則を LLM に伝える。
 
 ユーザープロンプトは、質問と資料を入れた、次の形の JSON の文字列である。
@@ -527,17 +587,38 @@ AI SDK は、Vercel が公開している、AI モデルを呼び出すための
 参照番号を書く形式は、指定していない。
 SPEC §27 の応答の例は、参照番号を `[1]` のような形で書いている。
 
-モデルの呼び出しは、`app/src/llm.ts` の `generate(env, provider, system, prompt)` が行う。
+LLM の呼び出しは、`app/src/llm.ts` の `generate(env, provider, system, prompt)` が行う。
+LLM が文章を区切って数える単位を、**トークン**と呼ぶ。
+`generate` は、どちらの LLM にも、出力するトークン数の上限として 2048 を渡す。
 
-Workers AI のモデルを選んだとき、`generate` は `env.AI.run(env.CF_LLM_MODEL, { messages, max_tokens: 2048 })` を呼ぶ。
+Workers AI の LLM を選んだとき、`generate` は `env.AI.run(env.CF_LLM_MODEL, { messages, max_tokens: 2048 })` を呼び出す。
 `messages` は、システムプロンプトを `system` の発言、ユーザープロンプトを `user` の発言として並べた配列である。
-応答の `choices[0].message.content` を回答の文にする。
-このフィールドが無いときは、応答の `response` を回答の文にする。
-どちらも無いか空のときは、`Workers AI returned no text` というメッセージの例外を投げる。
+`max_tokens: 2048` が、出力するトークン数の上限の指定である。
+応答の `choices[0].message.content` が `null` でも `undefined` でもないときは、その値を回答の文にする。
+`null` か `undefined` のときは、応答の `response` を回答の文にする。
+こうして決めた値が空文字列であるか無いときは、`Workers AI returned no text` というメッセージの例外を投げる。
 
-Anthropic の API のモデルを選んだとき、`generate` は AI SDK の `generateText` 関数を呼ぶ。
-渡すのは、モデル名（`env.CLAUDE_MODEL`）、API キー（`env.ANTHROPIC_API_KEY`）、システムプロンプト、ユーザープロンプト、出力の上限（2048 トークン）である。
+Claude を選んだとき、`generate` は AI SDK の `generateText` 関数を呼び出す。
+渡すのは、Claude の名前（`env.CLAUDE_MODEL`）、API キー（`env.ANTHROPIC_API_KEY`）、システムプロンプト、ユーザープロンプト、出力するトークン数の上限（2048）である。
 `generateText` が返した文を、回答の文にする。
+AI SDK は、この呼び出しが失敗したときも、「Jev を呼び出す共通の関数」の節に書いた規則でやり直す。
+
+### 各段階が使う定数
+
+各段階の説明に書いた値のうち、次の表の値は、`app/src/config.ts` の `CONFIG` という定数にある。
+回答の文を生成する LLM の名前は、`CONFIG` には無く、`env.CF_LLM_MODEL` と `env.CLAUDE_MODEL` から読む。
+出力するトークン数の上限（2048）は `app/src/llm.ts` に、`query` の `length` の上限（4000）は `app/src/worker.ts` に、直接書いてある。
+
+| `CONFIG` のプロパティ | 値 | 意味 |
+| --- | --- | --- |
+| `jev` | `typesafe-ai/jev` | 段階 1 と段階 5 で呼び出す Jev の名前 |
+| `routeThreshold` | 0.40 | 段階 1 で、Index を選ぶ確率の下限 |
+| `embedding` | `@cf/baai/bge-m3` | 段階 2 で呼び出す、Embedding の AI モデルの名前 |
+| `topK` | 8 | 段階 3 で、1 つの Index から取り出す候補の件数の上限 |
+| `reranker` | `@cf/baai/bge-reranker-base` | 段階 4 で呼び出す、Rerank の AI モデルの名前 |
+| `rerankTopK` | 6 | 段階 4 で残す資料の件数の上限 |
+| `sufficientThreshold` | 0.70 | 段階 5 で、「答えられる」と判定する充足度の下限 |
+| `dimensions` | 1024 | ベクトルを構成する数値の個数。`setup.sh` が Vectorize に Index を作成するときに使う値で、`rag` は使わない |
 
 ### 処理の全体の図
 
@@ -545,44 +626,44 @@ Anthropic の API のモデルを選んだとき、`generate` は AI SDK の `ge
 
 ```mermaid
 sequenceDiagram
-    participant C as 利用者
+    participant C as クライアント
     participant W as Worker
     participant J as Jev
     participant A as Workers AI
     participant V as Vectorize
-    participant L as 回答を生成するモデル
+    participant L as 回答の文を生成する LLM
     C->>W: POST /rag
     W->>J: 段階 1 Index の選択
     W->>A: 段階 2 質問の Embedding
     W->>V: 段階 3 選んだ Index の検索
     W->>A: 段階 4 Rerank
     W->>J: 段階 5 充足度と難易度の判定
-    opt 段階 6 資料が不足していて、選ばなかった Index がある
+    opt 段階 6 判定が「答えられない」で、選ばなかった Index がある
         W->>V: 選ばなかった Index の検索
         W->>A: Rerank
         W->>J: 充足度と難易度の判定
     end
-    alt 資料は十分である
+    alt 資料が 1 件以上あり、最後の判定が「答えられる」
         W->>L: 段階 7 質問と資料
-        W-->>C: 回答と資料の一覧
-    else 資料は不足している
-        W-->>C: 資料が不足していることを伝える応答
+        W-->>C: 回答の文と資料の一覧
+    else 資料が 0 件、または最後の判定が「答えられない」
+        W-->>C: 回答の文を生成しなかったときの応答
     end
 ```
 
-1 つの質問で Worker が行う呼び出しの回数は、次のとおりである。
+どの呼び出しも失敗しないとき、1 つの質問で Worker が行う呼び出しの回数は、次のとおりである。
 
 | 呼び出す先 | 回数 |
 | --- | --- |
 | Jev | 追加の検索が無いとき 2 回、あるとき 3 回 |
-| Embedding のモデル | 1 回 |
+| Embedding の AI モデル | 1 回 |
 | Vectorize の `query` | 検索した Index の数と同じ回数 |
-| Rerank のモデル | 追加の検索が無いとき 1 回、あるとき 2 回。候補が 0 件のときは呼ばない |
-| 回答を生成するモデル | 回答を生成するとき 1 回、生成しないとき 0 回 |
+| Rerank の AI モデル | 追加の検索が無いとき 1 回、あるとき 2 回。候補が 0 件の Rerank では呼び出さない |
+| 回答の文を生成する LLM | 回答の文を生成するとき 1 回、生成しないとき 0 回 |
 
 ## 応答の形式
 
-回答を生成したとき、`rag` は次の形のオブジェクトを返し、ハンドラーがそれを JSON にして HTTP 200 で返す。
+回答の文を生成したとき、`rag` は次の形のオブジェクトを返し、ハンドラーがそれを JSON にして HTTP 200 で返す。
 
 ```json
 {
@@ -599,16 +680,16 @@ sequenceDiagram
 
 | フィールド | 内容 |
 | --- | --- |
-| `answer` | 回答の文。文中の `[1]` のような番号は、LLM が根拠として示した参照番号である |
-| `provider` | 回答を生成したモデルがあるサービス。Workers AI なら `cloudflare`、Anthropic の API なら `claude` |
+| `answer` | 回答の文。この例の `[1]` は、LLM が根拠として書いた参照番号である |
+| `provider` | 回答の文を生成した LLM があるサービス。Workers AI なら `cloudflare`、Anthropic の API なら `claude` |
 | `complexity` | 難易度。`low`、`medium`、`high` のいずれか |
 | `indexes` | 検索した Index の Index 名の配列。追加の検索を行ったときは、すべての Index の Index 名が入る |
 | `sources` | 資料の一覧。`ref` は参照番号、`path`、`commit`、`kind` はその資料の metadata の値である。`commit` は、metadata に `commit` があるときだけ入る |
 
-`sources` は、LLM に渡した資料の一覧である。
+`sources` は、LLM に入力した資料の一覧である。
 LLM が、そのすべてを回答の根拠にしたとは限らない。
 
-回答を生成しなかったとき、つまり資料は不足していると判定したとき、または資料が 0 件のとき、`rag` は次の形のオブジェクトを返す。
+回答の文を生成しなかったとき、つまり、資料が 0 件のときと、最後の判定が「答えられない」のとき、`rag` は次の形のオブジェクトを返す。
 この場合も HTTP ステータスは 200 である。
 `provider` と `complexity` は入らない。
 
@@ -625,43 +706,45 @@ LLM が、そのすべてを回答の根拠にしたとは限らない。
 
 ## 失敗したときの応答
 
+Worker は、次の表の上の行から順に条件を調べ、最初に当てはまった行の応答を返す。
+
 | HTTP ステータス | 条件 | 本文 |
 | --- | --- | --- |
 | 404 | メソッドが `POST` でない、またはパスが `/rag` でない | `404 Not Found` |
 | 401 | 認可の判定関数 `apiKey` が `true` を返さなかった。`RAG_API_KEY` が Worker に渡されていない場合、`Authorization` ヘッダーが無い場合、値が一致しない場合のいずれかである | `Unauthorized`。`WWW-Authenticate: Bearer` ヘッダーが付く |
-| 400 | 本文が JSON として読めない。または、`query` が、空白以外の文字を含む 4000 文字以下の文字列でない | `{"error":"Invalid query"}` |
+| 400 | 本文か `query` が、「リクエストを受け付けるコード」の節の手順 4 に挙げた条件のいずれかに当てはまる | `{"error":"Invalid query"}` |
 | 500 | 認可の判定、本文の検証、`rag` のどこかで例外が発生した | `{"error":"RAG request failed"}` |
 
 `rag` の中で例外が発生するのは、次の場合である。
 
-- 段階 2 で、Embedding のモデルの呼び出しが失敗した。
+- 段階 2 で、Embedding の AI モデルの呼び出しが失敗した。
   または、応答にベクトルが無い。
 - 段階 3 で、Vectorize の `query` が失敗した。
   または、`RAG_INDEXES` の `binding` にあるプロパティ名のバインディングが `env` に無い。
-- 段階 4 で、Rerank のモデルの呼び出しが失敗した。
+- 段階 4 で、Rerank の AI モデルの呼び出しが失敗した。
   または、応答に順位の配列が無い。
 - 段階 5 で、Jev の呼び出しが失敗した。
-- 段階 7 で、回答を生成するモデルの呼び出しが失敗した。
-  または、Workers AI のモデルの応答に回答の文が無い。
-  Anthropic の API のモデルを選んだときに `ANTHROPIC_API_KEY` が Worker に渡されていない場合も、ここで失敗する。
+- 段階 7 で、LLM の呼び出しが失敗した。
+  または、Workers AI の LLM の応答に回答の文が無い。
+  Claude を選んだときに `ANTHROPIC_API_KEY` が Worker に渡されていない場合も、ここで失敗する。
 
-これらの場合に、別のモデルや別の手順を試す処理は無い（SPEC §38）。
+段階 6 は、段階 3、段階 4、段階 5 と同じ処理を行うので、それぞれと同じ場合に例外が発生する。
+これらの場合に、別の AI モデルや別の手順を試す処理は無い（SPEC §38）。
 
 段階 1 で発生した例外だけは、`rag` が受け取り、すべての Index を選んで処理を続ける。
-ただし、Jev の呼び出しが失敗したときは、すべての Index を選ぶ処理に進むまでに時間がかかることがある。
-AI SDK が、失敗した呼び出しを、間隔を空けてやり直すからである。
-Jev の代わりに HTTP 503 を返し続けるサーバーを用意して測ったところ、Worker は Jev を 3 回呼んだあとにすべての Index を選び、応答までに約 6 秒かかった。
+ただし、「Jev を呼び出す共通の関数」の節に書いたやり直しが起きる失敗では、すべての Index を選ぶまでに、やり直しの待ち時間がかかる。
+Jev の代わりに HTTP 503 を返し続けるサーバーを用意して測ったところ、Worker は Jev を 3 回呼び出したあとにすべての Index を選び、応答までに約 6 秒かかった。
 
 ## テストで処理を追う
 
 `app/test/worker.test.ts` は、Worker のコードを Node.js で実行して、応答を確かめるテストである。
-Cloudflare にも、Jev にも、Anthropic の API にも接続しない。
+Cloudflare にも、Vercel AI Gateway にも、Anthropic の API にも接続しない。
 接続しないで済むのは、次の 3 つの方法で、外部への呼び出しを置き換えているからである。
 
 - リクエストは、Hono のアプリケーションの `request` メソッドに渡す。
   このメソッドは、HTTP サーバーを起動せずに、リクエストと `env` を受け取って応答を返す。
 - `env` の `AI` と、Vectorize のバインディングには、決まった値を返すオブジェクトを入れる。
-- Jev と Anthropic の API への通信は、`fetch` 関数を、決まった応答を返す関数に置き換えて模擬する。
+- Jev と Claude の呼び出しは、HTTP リクエストを送るグローバルの `fetch` 関数を、決まった応答を返す関数に置き換えて模擬する。
 
 テストは次のコマンドで実行する。
 このコマンドは、Node.js に付属するテストランナー（`node --test`）で、`app/test/` にある `*.test.ts` をすべて実行する。
@@ -675,12 +758,12 @@ pnpm test
 
 | テスト | 確かめること |
 | --- | --- |
-| `API キーが一致しないリクエストと不正な query は、推論を呼ぶ前に拒否する` | 401、400、404 の応答と、そのときにモデルを 1 回も呼ばないこと |
-| `API の実行可否を判定する関数は createApp で差し替えられる` | `createApp` に別の認可の判定関数を渡すと、ハンドラーがその関数を呼び、その関数が返した応答を返すこと。`true` も `Response` も返さない関数では、手順 4 以降に進まないこと |
+| `API キーが一致しないリクエストと不正な query は、推論を呼ぶ前に拒否する` | 401、400、404 の応答と、そのときに AI モデルを 1 回も呼び出さないこと |
+| `API の実行可否を判定する関数は createApp で差し替えられる` | `createApp` に別の認可の判定関数を渡すと、ハンドラーがその関数を呼び出し、その関数が返した応答を返すこと。`true` も `Response` も返さない関数では、手順 4 以降に進まないこと |
 | `根拠が不足したら同じ質問ベクトルで未検索の Index を 1 回だけ追加検索し、SPEC §27 の形式で返す` | 段階 6 の追加の検索と、応答の形式 |
-| `検索先判定が失敗したら全 Index を検索し、根拠が不足したままなら回答を生成しない` | 段階 1 で例外が発生したときにすべての Index を検索することと、回答を生成しなかったときの応答 |
+| `検索先判定が失敗したら全 Index を検索し、根拠が不足したままなら回答を生成しない` | 段階 1 で例外が発生したときにすべての Index を検索することと、回答の文を生成しなかったときの応答 |
 | `LLM_MODE と難易度から回答用 LLM を選ぶ` | 段階 7 の表のうち、`auto` の 3 つの難易度、`cloudflare` の `high`、`claude` の `low` の 5 つの組み合わせ |
-| `処理中のエラーは詳細を返さず 500 にする` | 例外の内容を応答に入れずに 500 を返すこと |
+| `処理中のエラーは詳細を返さず 500 にする` | 例外の内容を応答に入れずに 500 を返すこと。Rerank の AI モデルの応答に順位の配列が無いときに 500 を返すこと |
 
 ### 追加の検索が起きるテストの流れ
 
@@ -695,18 +778,40 @@ node --test --test-name-pattern='追加検索' app/test/worker.test.ts
 `docs` の検索は `guide.md` のチャンクを 1 件返す。
 `source` の検索は、同じ `guide.md` のチャンクと、`routes.ts` のチャンクの 2 件を返す。
 模擬の Jev は、テストが指定した確率を返す。
-模擬の Rerank のモデルは、渡された `contexts` を逆の順に並べて返す。
+模擬の Rerank の AI モデルは、渡された `contexts` を逆の順に並べて返す。
 
 | 段階 | テストが与える値 | 結果 |
 | --- | --- | --- |
 | 1 | Jev の確率は `docs` が 0.7、`source` が 0.1 | 0.40 以上の `docs` だけを選ぶ |
-| 2 | 模擬の Embedding のモデルが、決まったベクトルを返す | そのベクトルを質問のベクトルにする |
+| 2 | 模擬の Embedding の AI モデルが、決まったベクトルを返す | そのベクトルを質問のベクトルにする |
 | 3 | `docs` の検索が `guide.md` を返す | 候補は `guide.md` の 1 件 |
 | 4 | 候補が 1 件 | 資料は `guide.md` の 1 件 |
-| 5 | Jev の充足度は 0.6 | 0.70 未満なので、資料は不足していると判定する |
-| 6 | 選ばなかった `source` の検索が `guide.md` と `routes.ts` を返す | 候補は 3 件。ID が同じ `guide.md` の 2 件を 1 件にし、`guide.md`、`routes.ts` の順でモデルに渡す。模擬のモデルが逆の順に返すので、資料は `routes.ts`、`guide.md` の順になる |
-| 6 | Jev の充足度は 0.85、難易度は `medium` | 0.70 以上なので、資料は十分であると判定する |
-| 7 | `LLM_MODE` は `auto`、難易度は `medium` | Workers AI のモデルで回答を生成する |
+| 5 | Jev の充足度は 0.6 | 0.70 未満なので、「答えられない」と判定する |
+| 6 | 選ばなかった `source` の検索が `guide.md` と `routes.ts` を返す | 候補は 3 件。ID が同じ `guide.md` の 2 件を 1 件にし、`guide.md`、`routes.ts` の順で AI モデルに渡す。模擬の AI モデルが逆の順に返すので、資料は `routes.ts`、`guide.md` の順になる |
+| 6 | Jev の充足度は 0.85、難易度は `medium` | 0.70 以上なので、「答えられる」と判定する |
+| 7 | `LLM_MODE` は `auto`、難易度は `medium` | Workers AI の LLM で回答の文を生成する |
 
 応答は、「応答の形式」の節の 1 つ目の JSON と同じ内容になる。
 参照番号 1 が `routes.ts`、参照番号 2 が `guide.md` であることから、Rerank の順位が参照番号になっていることを確かめられる。
+
+## SPEC のサンプルコードから変えた点
+
+SPEC は、各節にサンプルコードを載せている。
+この節は、Worker のコードについて、SPEC のサンプルコードとこの実装を比べて見つかった違いを挙げる。
+言語、ファイルの配置、設定、セットアップ、登録についての違いは、[全体構成とデータ登録](./architecture.md#spec-のサンプルコードから変えた点) に挙げてある。
+
+| 対象 | SPEC のサンプル | この実装 | 変えた理由 |
+| --- | --- | --- | --- |
+| HTTP リクエストの受け付け | `fetch` メソッドを直接書く | Hono を使う | パスとメソッドの照合、JSON の応答、例外の処理を、Hono の API で書くため |
+| API の実行を許可するかどうかの判定 | リクエストを処理する関数の中で API キーを比較する | 判定を認可の判定関数にし、`createApp` の引数で渡す | 判定の方法を変えるときに、ハンドラーを書き換えずに済むようにするため |
+| API キーの比較 | `!==` 演算子 | Hono の `timingSafeEqual` 関数 | 応答時間の差から API キーを推測されないようにするため |
+| 401 の応答 | 本文だけ | `WWW-Authenticate: Bearer` ヘッダーを付ける | 求めている認証の方式を、HTTP の仕様の形式でクライアントに伝えるため |
+| JSON として読めない本文 | 500 を返す | 400 を返す | 原因が、リクエストを送った側にあるため |
+| `POST /rag` 以外のリクエストへの応答の本文 | `Not found` | `404 Not Found` | 自前の応答を書かず、Hono が既定で返す応答を使うため |
+| 例外のログ | 出力しない | `console.error` で出力する | 500 を返した原因を、Worker のログで調べられるようにするため |
+| Index 名、Index のバインディング、Jev に判定させる問いの文 | `src/config.js`、`src/router.js`、`src/search.js` に直接書いてある | `env.RAG_INDEXES` から読む | Index を増やすときと減らすときに、Worker のコードを書き換えずに済むようにするため |
+| Embedding の応答にベクトルが無いときと、Rerank の応答に順位の配列が無いとき | 応答の内容を検査しない | 検査し、`Embedding failed`、`Rerank failed` というメッセージの例外を投げる | ログに出力された例外から、失敗した段階を特定できるようにするため |
+| Rerank のスコア | 各チャンクに持たせる | 持たせない | スコアを読む処理が無いため |
+| 難易度から LLM を選ぶ条件 | `LLM_MODE` が `auto` のとき、難易度が `low` でも `medium` でもなければ Claude を選ぶ | `LLM_MODE` が `auto` のとき、難易度が `high` であれば Claude を選ぶ | Jev が返す難易度は `low`、`medium`、`high` のどれかなので、2 つの条件は同じ結果になる。短い条件にした |
+| Workers AI の LLM が回答の文の無い応答を返したとき | `answer` の無い JSON を 200 で返す | 500 を返す | 回答の文が無い応答を、成功として返さないため |
+| ベクトルを構成する数値の個数（1024） | `setup.sh` に直接書いてある | `CONFIG.dimensions` に書き、Index を作成するスクリプトが読む | Embedding の AI モデルの名前と同じ定数に置き、AI モデルを変えるときに一緒に書き換えられるようにするため |
