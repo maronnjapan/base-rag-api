@@ -71,6 +71,12 @@ function sse(...data: (string | object)[]) {
   })
 }
 
+/** Workers AI の LLM がストリームで返す内容を、渡した内容に変える。 */
+function llmStream(env: Env, ...data: (string | object)[]) {
+  const run = env.AI.run.bind(env.AI) as (model: string, input: any) => Promise<unknown>
+  Object.assign(env.AI, { run: (model: string, input: any) => input.stream ? sse(...data) : run(model, input) })
+}
+
 /** SSE の応答を、[イベント名, data を JSON として読んだ値] の配列にする。 */
 async function events(response: Response) {
   assert.equal(response.status, 200)
@@ -244,6 +250,15 @@ test('stream が true のリクエストには、回答の文の断片と、JSON
     })
   }
 
+  await t.test('複数のバイトで表す文字の途中で区切られた断片', async t => {
+    mockServices(t, { docs: 0.9, source: 0.9 }, [0.9])
+    const { env } = fixture()
+    llmStream(env, { response: 'ルートは、' }, { choices: [{ delta: { content: 'routes.add で登録する [1]。' } }] }, '[DONE]')
+    const [first, second, [, result]] = await events(await post(env, undefined, streaming))
+    assert.deepEqual([first, second], [['delta', { text: 'ルートは、' }], ['delta', { text: 'routes.add で登録する [1]。' }]])
+    assert.equal(result.answer, 'ルートは、routes.add で登録する [1]。')
+  })
+
   // stream が true 以外の値のときは、JSON で応答する。
   mockServices(t, { docs: 0.9, source: 0.9 }, [0.9, 0.9, 0.9])
   for (const stream of [false, 'true', 1]) {
@@ -296,8 +311,7 @@ test('stream が true のときの失敗は、詳細を含まない error イベ
   await t.test('Workers AI が文を 1 つも返さない', async t => {
     mockServices(t, { docs: 0.9, source: 0.9 }, [0.9])
     const { env } = fixture()
-    const run = env.AI.run.bind(env.AI) as (model: string, input: any) => Promise<unknown>
-    Object.assign(env.AI, { run: (model: string, input: any) => input.stream ? sse({ choices: [{ delta: {} }] }, '[DONE]') : run(model, input) })
+    llmStream(env, { choices: [{ delta: {} }] }, '[DONE]')
     assert.deepEqual(await events(await post(env, undefined, streaming)), [failed])
     assert.match(messages().at(-1)!, /Workers AI returned no text/)
   })
