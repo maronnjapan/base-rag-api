@@ -19,15 +19,15 @@
 <text x="951.5" y="99.0" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">API Worker</text>
 <rect x="28" y="163" width="279" height="68" rx="9" fill="#086C66" stroke="#086C66" stroke-width="1.5"/>
 <text x="167.5" y="191.0" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">世代 A　公開中</text>
-<text x="167.5" y="217.0" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">docs / source / tests</text>
+<text x="167.5" y="217.0" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">説明書・実装・テスト</text>
 <path d="M167 120 L167 161" stroke="#086C66" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow1)"/>
 <rect x="401" y="163" width="279" height="68" rx="9" fill="#086C66" stroke="#086C66" stroke-width="1.5"/>
 <text x="540.5" y="191.0" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">世代 A　公開を継続</text>
-<text x="540.5" y="217.0" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">利用中の Index を保持</text>
+<text x="540.5" y="217.0" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">現在の資料を保持</text>
 <path d="M540 120 L540 161" stroke="#086C66" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow1)"/>
 <rect x="28" y="270" width="279" height="68" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="167.5" y="298.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">変更後の原本</text>
-<text x="167.5" y="324.0" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">コミットと設定を固定</text>
+<text x="167.5" y="324.0" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">版と設定を記録</text>
 <path d="M307 304 L399 304" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
 <rect x="401" y="270" width="279" height="68" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="540.5" y="298.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">世代 B　検証中</text>
@@ -37,11 +37,11 @@
 <text x="951.5" y="217.0" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">安全な間だけ保持</text>
 <rect x="812" y="270" width="279" height="68" rx="9" fill="#086C66" stroke="#086C66" stroke-width="1.5"/>
 <text x="951.5" y="298.0" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">世代 B　公開中</text>
-<text x="951.5" y="324.0" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">1 要求は同じ世代で完結</text>
+<text x="951.5" y="324.0" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">質問ごとに世代を固定</text>
 <path d="M951 120 L951 140 L788 140 L788 304 L810 304" stroke="#086C66" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow1)"/>
 <path d="M1015 120 L1015 161" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)" stroke-dasharray="7 6"/>
 <text x="1029" y="148" text-anchor="start" font-size="16" fill="#102B46" font-weight="700">復帰</text>
-<text x="167" y="254" text-anchor="middle" font-size="16" fill="#102B46" font-weight="700">登録用 CI</text>
+<text x="167" y="254" text-anchor="middle" font-size="16" fill="#102B46" font-weight="700">原本を固定</text>
 <text x="540" y="254" text-anchor="middle" font-size="16" fill="#102B46" font-weight="700">別名で作成</text>
 <text x="951" y="254" text-anchor="middle" font-size="16" fill="#086C66" font-weight="700">参照先をまとめて変更</text>
 </svg>

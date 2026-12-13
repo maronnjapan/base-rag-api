@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="360" viewBox="0 0 1120 360" role="img">
 <title>方式別のトークン発行と検証</title>
-<desc>DPoP は鍵と署名、mTLS は証明書の指紋でトークンを照合する。どちらも権限を確認する。</desc>
+<desc>DPoP は鍵と署名、mTLS は証明書を照合でトークンを照合する。どちらも権限を確認する。</desc>
 <defs><style>text{font-family:'Noto Sans CJK JP','Hiragino Sans','Yu Gothic','Meiryo',sans-serif}</style>
 <marker id="arrow0" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#102B46"/></marker>
 <marker id="arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#086C66"/></marker>
@@ -9,16 +9,16 @@
 <text x="24" y="35" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">接続元</text>
 <text x="269" y="35" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">トークンを発行</text>
 <text x="570" y="35" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">API で照合</text>
-<text x="886" y="35" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">処理を許可</text>
+<text x="886" y="35" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">共通の確認</text>
 <rect x="24" y="58" width="192" height="90" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="120.0" y="97.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">アプリ</text>
 <text x="120.0" y="123.0" text-anchor="middle" font-size="19" fill="#102B46" font-weight="500">DPoP</text>
 <rect x="269" y="58" width="245" height="90" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="391.5" y="97.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">公開鍵に紐づける</text>
-<text x="391.5" y="123.0" text-anchor="middle" font-size="18" fill="#102B46" font-weight="500">cnf.jkt</text>
+<text x="391.5" y="123.0" text-anchor="middle" font-size="18" fill="#102B46" font-weight="500">端末の鍵を登録</text>
 <rect x="570" y="58" width="252" height="90" rx="9" fill="#086C66" stroke="#086C66" stroke-width="1.5"/>
-<text x="696.0" y="97.0" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">リクエストの署名</text>
-<text x="696.0" y="123.0" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">宛先・時刻・ath・再利用</text>
+<text x="696.0" y="97.0" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">今回の署名を検証</text>
+<text x="696.0" y="123.0" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">宛先・時刻・使い回し</text>
 <path d="M216 103 L267 103" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
 <path d="M514 103 L568 103" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
 <path d="M822 103 L884 103" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
@@ -27,18 +27,18 @@
 <text x="120.0" y="257.0" text-anchor="middle" font-size="19" fill="#102B46" font-weight="500">mTLS</text>
 <rect x="269" y="192" width="245" height="90" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="391.5" y="231.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">証明書に紐づける</text>
-<text x="391.5" y="257.0" text-anchor="middle" font-size="18" fill="#102B46" font-weight="500">cnf[&quot;x5t#S256&quot;]</text>
+<text x="391.5" y="257.0" text-anchor="middle" font-size="18" fill="#102B46" font-weight="500">証明書を登録</text>
 <rect x="570" y="192" width="252" height="90" rx="9" fill="#086C66" stroke="#086C66" stroke-width="1.5"/>
-<text x="696.0" y="231.0" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">証明書の指紋</text>
+<text x="696.0" y="231.0" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">証明書を照合</text>
 <text x="696.0" y="257.0" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">発行時と同じ証明書</text>
 <path d="M216 237 L267 237" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
 <path d="M514 237 L568 237" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
 <path d="M822 237 L884 237" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
 <rect x="886" y="58" width="210" height="224" rx="9" fill="#102B46" stroke="#102B46" stroke-width="1.5"/>
 <text x="991.0" y="177.0" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700"></text>
-<text x="991" y="111" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">署名と期限</text>
+<text x="991" y="111" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">トークンの期限</text>
 <text x="991" y="151" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">発行者と宛先</text>
 <text x="991" y="191" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">利用権限</text>
 <text x="991" y="231" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">資料の範囲</text>
-<text x="558" y="331" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">方式・鍵・宛先のいずれかが異なる場合は、推論の前に拒否する</text>
+<text x="558" y="331" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">方式・鍵・宛先のいずれかが異なる場合は、質問を拒否する</text>
 </svg>

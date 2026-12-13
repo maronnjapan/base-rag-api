@@ -46,5 +46,5 @@
 <path d="M817 289 L854 289" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
 <rect x="856" y="246" width="238" height="86" rx="9" fill="#086C66" stroke="#086C66" stroke-width="1.5"/>
 <text x="975.0" y="283.0" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">段階再開</text>
-<text x="975.0" y="309.0" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">外部監視で成功を確認</text>
+<text x="975.0" y="309.0" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">固定の質問で回答を確認</text>
 </svg>

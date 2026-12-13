@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="627" viewBox="0 0 1120 627" role="img">
+<title>Cloudflare 内の接続関係</title>
+<desc>認証と質問の入口を分け、台帳に記録してから検索と回答を実行。監査記録を保存し監視 Worker が当番に通知する。</desc>
+<defs><style>text{font-family:'Noto Sans CJK JP','Hiragino Sans','Yu Gothic','Meiryo',sans-serif}</style>
+<marker id="arrow0" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#102B46"/></marker>
+<marker id="arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#086C66"/></marker>
+</defs>
+<rect x="0" y="0" width="1120" height="627" rx="0" fill="#FFFFFF" stroke="none" stroke-width="1.5"/>
+<text x="24" y="38" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">02–03　公開する入口</text>
+<text x="455" y="38" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">認可・予算の確認</text>
+<text x="811" y="38" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">06–07　回答の処理</text>
+<rect x="24" y="148" width="120" height="91" rx="9" fill="#102B46" stroke="#102B46" stroke-width="1.5"/>
+<text x="84.0" y="187.5" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">WAF</text>
+<text x="84.0" y="213.5" text-anchor="middle" font-size="16" fill="#FFFFFF" font-weight="500">入口の制限</text>
+<path d="M144 193 L167 193 L167 105 L190 105" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<path d="M167 193 L167 282 L190 282" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="192" y="68" width="188" height="75" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="286.0" y="99.5" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">Auth Worker</text>
+<text x="286.0" y="125.5" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">許可を発行</text>
+<rect x="192" y="245" width="188" height="75" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="286.0" y="276.5" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">API Worker</text>
+<text x="286.0" y="302.5" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">質問を受付</text>
+<path d="M286 143 L286 243" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)" stroke-dasharray="7 6"/>
+<text x="297" y="200" text-anchor="start" font-size="16" fill="#102B46" font-weight="500">公開鍵を配布</text>
+<path d="M380 105 L453 105" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="455" y="68" width="276" height="75" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="593.0" y="99.5" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">認可の台帳と登録情報</text>
+<text x="593.0" y="125.5" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">Durable Objects ・ D1</text>
+<path d="M380 282 L453 282" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="455" y="245" width="276" height="75" rx="9" fill="#086C66" stroke="#086C66" stroke-width="1.5"/>
+<text x="593.0" y="276.5" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">04–05　予算の台帳</text>
+<text x="593.0" y="302.5" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">Durable Objects</text>
+<path d="M380 260 L414 260 L414 125 L453 125" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)" stroke-dasharray="7 6"/>
+<text x="465" y="201" text-anchor="start" font-size="17" fill="#102B46" font-weight="500">署名の再使用を確認</text>
+<path d="M731 282 L766 282 L766 104 L809 104" stroke="#086C66" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow1)"/>
+<path d="M766 282 L809 282" stroke="#086C66" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow1)"/>
+<rect x="811" y="67" width="281" height="75" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="951.5" y="98.5" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">Vectorize</text>
+<text x="951.5" y="124.5" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">許可された資料を検索</text>
+<rect x="811" y="245" width="281" height="75" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="951.5" y="276.5" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">Workers AI</text>
+<text x="951.5" y="302.5" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">AI Gateway 経由で処理</text>
+<text x="951" y="192" text-anchor="middle" font-size="17" fill="#086C66" font-weight="700">予約後に API Worker が実行</text>
+<path d="M585 320 L585 353 L140 353 L140 422" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)" stroke-dasharray="7 6"/>
+<path d="M480 143 L480 164 L437 164 L437 353" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" stroke-dasharray="7 6"/>
+<text x="177" y="400" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">08–09　認可と予算の変更を保存</text>
+<rect x="24" y="424" width="232" height="73" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="140.0" y="454.5" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">Queues</text>
+<text x="140.0" y="480.5" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">記録を転送</text>
+<path d="M256 460 L312 460" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="314" y="424" width="236" height="73" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="432.0" y="454.5" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">Audit Worker</text>
+<text x="432.0" y="480.5" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">重複を検査</text>
+<path d="M550 460 L611 460" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="613" y="424" width="204" height="73" rx="9" fill="#102B46" stroke="#102B46" stroke-width="1.5"/>
+<text x="715.0" y="454.5" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">D1 ・ R2</text>
+<text x="715.0" y="480.5" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">検索と保管</text>
+<rect x="867" y="424" width="225" height="73" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="979.5" y="454.5" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">Workers Logs</text>
+<text x="979.5" y="480.5" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">通信の経過</text>
+<text x="870" y="397" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">処理ログ</text>
+<rect x="24" y="542" width="1068" height="62" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="558.0" y="580.0" text-anchor="middle" font-size="19" fill="#102B46" font-weight="700">10–11　監視用 Worker が失敗率や転送の遅れを確認し、Email Service で当番に通知</text>
+</svg>
