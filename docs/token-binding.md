@@ -38,29 +38,7 @@
 
 ## DPoP の検証
 
-```mermaid
-sequenceDiagram
-  participant C as アプリ
-  participant A as Auth Worker
-  participant P as API Worker
-  participant R as Replay DO
-  participant Q as Quota DO
-  C->>A: 認可コード要求・PKCE・dpop_jkt
-  A-->>C: 本人確認と同意後に認可コード
-  C->>A: コード・verifier・交換先用の proof
-  A->>R: 交換先での proof の初回使用を記録
-  A-->>C: 公開鍵に結び付いたトークン
-  C->>P: POST /rag・トークン・新しい proof・操作キー
-  P->>P: 署名・権限・宛先・鍵・ath を検証
-  P->>R: API での proof の初回使用を記録
-  alt 未使用であることを確認
-    P->>Q: 本文検査後に重複検出と予算予約
-    Q-->>P: 予約できた処理だけに実行権
-    P-->>C: JSON または SSE
-  else 使用済みまたは検査不能
-    P-->>C: 401 または 503
-  end
-```
+![アプリから認可コード交換、DPoP の検証と費用の予約、応答までの流れ](./figures/dpop-flow.svg)
 
 ### 発行時
 

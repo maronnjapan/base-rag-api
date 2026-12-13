@@ -2,52 +2,49 @@
 <title>公開から停止・復旧までの手順</title>
 <desc>試験結果を見ながら新しいバージョンへの流量を増やす。障害なら停止、切り戻しと照合を経て再開する。</desc>
 <defs><style>text{font-family:'Noto Sans CJK JP','Hiragino Sans','Yu Gothic','Meiryo',sans-serif}</style>
-<marker id="arrow0" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#56728B"/></marker>
-<marker id="arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#A03F31"/></marker>
-<marker id="arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#086C66"/></marker>
-<marker id="arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#2454A0"/></marker>
-<marker id="arrow4" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="white"/></marker>
+<marker id="arrow0" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#102B46"/></marker>
+<marker id="arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#086C66"/></marker>
 </defs>
-<rect x="0" y="0" width="1120" height="360" rx="12" fill="#F1F6FA" stroke="none" stroke-width="1.5"/>
-<text x="26" y="39" text-anchor="start" font-size="18" fill="#3A556D" font-weight="700">通常のコード変更　各段階で失敗率・遅延・費用・監査の欠損を比較</text>
-<rect x="25" y="67" width="182" height="85" rx="9" fill="#FFFFFF" stroke="#B0C4D3" stroke-width="1.5"/>
-<text x="116.0" y="103.5" text-anchor="middle" font-size="23" fill="#102B46" font-weight="700">検証環境</text>
-<text x="116.0" y="129.5" text-anchor="middle" font-size="17" fill="#3A556D" font-weight="500">障害試験・復元演習</text>
-<path d="M207 109 L245 109" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<rect x="247" y="67" width="182" height="85" rx="9" fill="#E6EEFE" stroke="#93B2EB" stroke-width="1.5"/>
-<text x="338.0" y="103.5" text-anchor="middle" font-size="23" fill="#2454A0" font-weight="700">1%</text>
-<text x="338.0" y="129.5" text-anchor="middle" font-size="17" fill="#3A556D" font-weight="500">限定公開</text>
-<path d="M429 109 L467 109" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<rect x="469" y="67" width="182" height="85" rx="9" fill="#E6EEFE" stroke="#93B2EB" stroke-width="1.5"/>
-<text x="560.0" y="103.5" text-anchor="middle" font-size="23" fill="#2454A0" font-weight="700">10%</text>
-<text x="560.0" y="129.5" text-anchor="middle" font-size="17" fill="#3A556D" font-weight="500">異常を比較</text>
-<path d="M651 109 L689 109" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<rect x="691" y="67" width="182" height="85" rx="9" fill="#E6EEFE" stroke="#93B2EB" stroke-width="1.5"/>
-<text x="782.0" y="103.5" text-anchor="middle" font-size="23" fill="#2454A0" font-weight="700">50%</text>
-<text x="782.0" y="129.5" text-anchor="middle" font-size="17" fill="#3A556D" font-weight="500">負荷を確認</text>
-<path d="M873 109 L911 109" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<rect x="913" y="67" width="182" height="85" rx="9" fill="#D8F3ED" stroke="#71BDB1" stroke-width="1.5"/>
-<text x="1004.0" y="103.5" text-anchor="middle" font-size="23" fill="#086C66" font-weight="700">100%</text>
-<text x="1004.0" y="129.5" text-anchor="middle" font-size="17" fill="#3A556D" font-weight="500">全面公開</text>
-<path d="M338 152 L338 184" stroke="#A03F31" stroke-width="2.4" stroke-linejoin="round" fill="none"/>
-<path d="M560 152 L560 184" stroke="#A03F31" stroke-width="2.4" stroke-linejoin="round" fill="none"/>
-<path d="M782 152 L782 184" stroke="#A03F31" stroke-width="2.4" stroke-linejoin="round" fill="none"/>
-<path d="M1004 152 L1004 184" stroke="#A03F31" stroke-width="2.4" stroke-linejoin="round" fill="none"/>
-<path d="M1004 184 L116 184 L116 244" stroke="#A03F31" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow1)"/>
-<text x="197" y="219" text-anchor="start" font-size="20" fill="#A03F31" font-weight="700">異常を検出したら配分拡大を中断</text>
-<rect x="25" y="246" width="238" height="86" rx="9" fill="#FDEBE5" stroke="#EFA794" stroke-width="1.5"/>
-<text x="144.0" y="283.0" text-anchor="middle" font-size="21" fill="#A03F31" font-weight="700">受付を制限</text>
-<text x="144.0" y="309.0" text-anchor="middle" font-size="17" fill="#3A556D" font-weight="500">原因と影響範囲を特定</text>
-<path d="M263 289 L300 289" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<rect x="302" y="246" width="238" height="86" rx="9" fill="#FFF1D8" stroke="#E8B871" stroke-width="1.5"/>
-<text x="421.0" y="283.0" text-anchor="middle" font-size="21" fill="#B34C0E" font-weight="700">復旧操作</text>
-<text x="421.0" y="309.0" text-anchor="middle" font-size="17" fill="#3A556D" font-weight="500">旧版へ戻すか修正版を投入</text>
-<path d="M540 289 L577 289" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<rect x="579" y="246" width="238" height="86" rx="9" fill="#FFFFFF" stroke="#B0C4D3" stroke-width="1.5"/>
+<rect x="0" y="0" width="1120" height="360" rx="0" fill="#FFFFFF" stroke="none" stroke-width="1.5"/>
+<text x="26" y="39" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">通常のコード変更　各段階で失敗率・遅延・費用・監査の欠損を比較</text>
+<rect x="25" y="67" width="182" height="85" rx="9" fill="#102B46" stroke="#102B46" stroke-width="1.5"/>
+<text x="116.0" y="103.5" text-anchor="middle" font-size="23" fill="#FFFFFF" font-weight="700">検証環境</text>
+<text x="116.0" y="129.5" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">障害試験・復元演習</text>
+<path d="M207 109 L245 109" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="247" y="67" width="182" height="85" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="338.0" y="103.5" text-anchor="middle" font-size="23" fill="#102B46" font-weight="700">1%</text>
+<text x="338.0" y="129.5" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">限定公開</text>
+<path d="M429 109 L467 109" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="469" y="67" width="182" height="85" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="560.0" y="103.5" text-anchor="middle" font-size="23" fill="#102B46" font-weight="700">10%</text>
+<text x="560.0" y="129.5" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">異常を比較</text>
+<path d="M651 109 L689 109" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="691" y="67" width="182" height="85" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="782.0" y="103.5" text-anchor="middle" font-size="23" fill="#102B46" font-weight="700">50%</text>
+<text x="782.0" y="129.5" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">負荷を確認</text>
+<path d="M873 109 L911 109" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="913" y="67" width="182" height="85" rx="9" fill="#086C66" stroke="#086C66" stroke-width="1.5"/>
+<text x="1004.0" y="103.5" text-anchor="middle" font-size="23" fill="#FFFFFF" font-weight="700">100%</text>
+<text x="1004.0" y="129.5" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">全面公開</text>
+<path d="M338 152 L338 184" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none"/>
+<path d="M560 152 L560 184" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none"/>
+<path d="M782 152 L782 184" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none"/>
+<path d="M1004 152 L1004 184" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none"/>
+<path d="M1004 184 L116 184 L116 244" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<text x="197" y="219" text-anchor="start" font-size="20" fill="#102B46" font-weight="700">異常を検出したら配分拡大を中断</text>
+<rect x="25" y="246" width="238" height="86" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="3.2" stroke-dasharray="9 5"/>
+<text x="144.0" y="283.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">受付を制限</text>
+<text x="144.0" y="309.0" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">原因と影響範囲を特定</text>
+<path d="M263 289 L300 289" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="302" y="246" width="238" height="86" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="421.0" y="283.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">復旧操作</text>
+<text x="421.0" y="309.0" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">旧版へ戻すか修正版を投入</text>
+<path d="M540 289 L577 289" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="579" y="246" width="238" height="86" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="698.0" y="283.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">照合・再試験</text>
-<text x="698.0" y="309.0" text-anchor="middle" font-size="17" fill="#3A556D" font-weight="500">鍵・台帳・検索・ログ</text>
-<path d="M817 289 L854 289" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<rect x="856" y="246" width="238" height="86" rx="9" fill="#D8F3ED" stroke="#71BDB1" stroke-width="1.5"/>
-<text x="975.0" y="283.0" text-anchor="middle" font-size="21" fill="#086C66" font-weight="700">段階再開</text>
-<text x="975.0" y="309.0" text-anchor="middle" font-size="17" fill="#3A556D" font-weight="500">外部監視で成功を確認</text>
+<text x="698.0" y="309.0" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">鍵・台帳・検索・ログ</text>
+<path d="M817 289 L854 289" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="856" y="246" width="238" height="86" rx="9" fill="#086C66" stroke="#086C66" stroke-width="1.5"/>
+<text x="975.0" y="283.0" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">段階再開</text>
+<text x="975.0" y="309.0" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">外部監視で成功を確認</text>
 </svg>

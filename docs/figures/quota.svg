@@ -2,46 +2,43 @@
 <title>利用枠を四分割し、同一台帳で予約と重複を処理</title>
 <desc>全体予算月額300ドルを4個のQuota DOに75ドルずつ分ける。1個の台帳内で重複、予算、監査を一括更新。</desc>
 <defs><style>text{font-family:'Noto Sans CJK JP','Hiragino Sans','Yu Gothic','Meiryo',sans-serif}</style>
-<marker id="arrow0" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#56728B"/></marker>
-<marker id="arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#A03F31"/></marker>
-<marker id="arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#086C66"/></marker>
-<marker id="arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#2454A0"/></marker>
-<marker id="arrow4" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="white"/></marker>
+<marker id="arrow0" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#102B46"/></marker>
+<marker id="arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#086C66"/></marker>
 </defs>
-<rect x="0" y="0" width="1120" height="360" rx="12" fill="#F1F6FA" stroke="none" stroke-width="1.5"/>
-<text x="24" y="36" text-anchor="start" font-size="18" fill="#3A556D" font-weight="700">割当の例</text>
-<text x="304" y="36" text-anchor="start" font-size="18" fill="#3A556D" font-weight="700">固定した 4 個の Quota DO</text>
-<text x="723" y="36" text-anchor="start" font-size="18" fill="#3A556D" font-weight="700">選ばれた DO 内の処理</text>
+<rect x="0" y="0" width="1120" height="360" rx="0" fill="#FFFFFF" stroke="none" stroke-width="1.5"/>
+<text x="24" y="36" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">割当の例</text>
+<text x="304" y="36" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">固定した 4 個の Quota DO</text>
+<text x="723" y="36" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">選ばれた DO 内の処理</text>
 <rect x="24" y="62" width="228" height="94" rx="9" fill="#102B46" stroke="#102B46" stroke-width="1.5"/>
-<text x="138.0" y="103.0" text-anchor="middle" font-size="26" fill="white" font-weight="700">300 USD / 月</text>
-<text x="138.0" y="129.0" text-anchor="middle" font-size="19" fill="#CBDAE9" font-weight="500">20,000 件 / 日</text>
-<rect x="24" y="212" width="228" height="94" rx="9" fill="#E6EEFE" stroke="#93B2EB" stroke-width="1.5"/>
-<text x="138.0" y="253.0" text-anchor="middle" font-size="22" fill="#2454A0" font-weight="700">課金主体で分割</text>
-<text x="138.0" y="279.0" text-anchor="middle" font-size="17" fill="#3A556D" font-weight="500">端末を替えても同じ枠</text>
-<path d="M138 156 L138 210" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<rect x="305" y="57" width="332" height="57" rx="9" fill="#FFFFFF" stroke="#B0C4D3" stroke-width="1.5"/>
-<text x="330" y="93" text-anchor="start" font-size="22" fill="#3A556D" font-weight="700">A</text>
+<text x="138.0" y="103.0" text-anchor="middle" font-size="26" fill="#FFFFFF" font-weight="700">300 USD / 月</text>
+<text x="138.0" y="129.0" text-anchor="middle" font-size="19" fill="#FFFFFF" font-weight="500">20,000 件 / 日</text>
+<rect x="24" y="212" width="228" height="94" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="138.0" y="253.0" text-anchor="middle" font-size="22" fill="#102B46" font-weight="700">課金主体で分割</text>
+<text x="138.0" y="279.0" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">端末を替えても同じ枠</text>
+<path d="M138 156 L138 210" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="305" y="57" width="332" height="57" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="330" y="93" text-anchor="start" font-size="22" fill="#102B46" font-weight="700">A</text>
 <text x="488" y="93" text-anchor="middle" font-size="19" fill="#102B46" font-weight="700">75 USD / 月　5,000 件 / 日</text>
-<rect x="305" y="129" width="332" height="57" rx="9" fill="#D8F3ED" stroke="#71BDB1" stroke-width="1.5"/>
-<text x="330" y="165" text-anchor="start" font-size="22" fill="#086C66" font-weight="700">B</text>
-<text x="488" y="165" text-anchor="middle" font-size="19" fill="#102B46" font-weight="700">75 USD / 月　5,000 件 / 日</text>
-<rect x="305" y="201" width="332" height="57" rx="9" fill="#FFFFFF" stroke="#B0C4D3" stroke-width="1.5"/>
-<text x="330" y="237" text-anchor="start" font-size="22" fill="#3A556D" font-weight="700">C</text>
+<rect x="305" y="129" width="332" height="57" rx="9" fill="#086C66" stroke="#086C66" stroke-width="1.5"/>
+<text x="330" y="165" text-anchor="start" font-size="22" fill="#FFFFFF" font-weight="700">B</text>
+<text x="488" y="165" text-anchor="middle" font-size="19" fill="#FFFFFF" font-weight="700">75 USD / 月　5,000 件 / 日</text>
+<rect x="305" y="201" width="332" height="57" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="330" y="237" text-anchor="start" font-size="22" fill="#102B46" font-weight="700">C</text>
 <text x="488" y="237" text-anchor="middle" font-size="19" fill="#102B46" font-weight="700">75 USD / 月　5,000 件 / 日</text>
-<rect x="305" y="273" width="332" height="57" rx="9" fill="#FFFFFF" stroke="#B0C4D3" stroke-width="1.5"/>
-<text x="330" y="309" text-anchor="start" font-size="22" fill="#3A556D" font-weight="700">D</text>
+<rect x="305" y="273" width="332" height="57" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="330" y="309" text-anchor="start" font-size="22" fill="#102B46" font-weight="700">D</text>
 <text x="488" y="309" text-anchor="middle" font-size="19" fill="#102B46" font-weight="700">75 USD / 月　5,000 件 / 日</text>
-<path d="M252 259 L277 259 L277 157 L303 157" stroke="#086C66" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow2)"/>
-<path d="M637 157 L684 157 L684 93 L719 93" stroke="#086C66" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow2)"/>
-<rect x="722" y="57" width="370" height="72" rx="9" fill="#FFFFFF" stroke="#B0C4D3" stroke-width="1.5"/>
+<path d="M252 259 L277 259 L277 157 L303 157" stroke="#086C66" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow1)"/>
+<path d="M637 157 L684 157 L684 93 L719 93" stroke="#086C66" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow1)"/>
+<rect x="722" y="57" width="370" height="72" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="907.0" y="87.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">重複と残高を確認</text>
-<text x="907.0" y="113.0" text-anchor="middle" font-size="17" fill="#3A556D" font-weight="500">利用者の上限と全体の割当を照合</text>
-<path d="M907 129 L907 152" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<rect x="722" y="154" width="370" height="72" rx="9" fill="#D8F3ED" stroke="#71BDB1" stroke-width="1.5"/>
-<text x="907.0" y="184.0" text-anchor="middle" font-size="21" fill="#086C66" font-weight="700">予約・監査を同時に記録</text>
-<text x="907.0" y="210.0" text-anchor="middle" font-size="17" fill="#3A556D" font-weight="500">予約した処理だけが推論を開始</text>
-<path d="M907 226 L907 250" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<rect x="722" y="252" width="370" height="76" rx="9" fill="#FFF1D8" stroke="#E8B871" stroke-width="1.5"/>
-<text x="907.0" y="284.0" text-anchor="middle" font-size="21" fill="#B34C0E" font-weight="700">精算または保留</text>
-<text x="907.0" y="310.0" text-anchor="middle" font-size="17" fill="#3A556D" font-weight="500">結果不明なら返金せず利用明細と照合</text>
+<text x="907.0" y="113.0" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">利用者の上限と全体の割当を照合</text>
+<path d="M907 129 L907 152" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="722" y="154" width="370" height="72" rx="9" fill="#086C66" stroke="#086C66" stroke-width="1.5"/>
+<text x="907.0" y="184.0" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">予約・監査を同時に記録</text>
+<text x="907.0" y="210.0" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">予約した処理だけが推論を開始</text>
+<path d="M907 226 L907 250" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="722" y="252" width="370" height="76" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="907.0" y="284.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">精算または保留</text>
+<text x="907.0" y="310.0" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">結果不明なら返金せず利用明細と照合</text>
 </svg>

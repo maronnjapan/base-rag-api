@@ -53,15 +53,7 @@
 
 ### 監査の欠損を見つける
 
-```mermaid
-flowchart LR
-  A["Grant / Quota DO<br/>状態と監査記録を保存"] --> B["Queues<br/>再配信あり"]
-  B --> C["Audit Worker<br/>event_id で重複排除"]
-  C --> D["D1<br/>検索"]
-  C --> E["非公開 R2<br/>長期保管"]
-  B --> F["DLQ<br/>隔離・通知"]
-  F -.->|"原因修正後に再投入"| B
-```
+![監査イベントの転送、D1 と R2 への保存、失敗時の再送](./figures/audit.svg)
 
 | 対象 | 初期設定 | 欠損への対策 |
 | --- | --- | --- |

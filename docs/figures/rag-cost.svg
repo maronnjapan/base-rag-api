@@ -2,44 +2,41 @@
 <title>1 件の質問の処理と費用</title>
 <desc>予約後に検索先判定、Embedding、Vectorize、Rerank、評価、生成に進む。追加検索は一度だけ。</desc>
 <defs><style>text{font-family:'Noto Sans CJK JP','Hiragino Sans','Yu Gothic','Meiryo',sans-serif}</style>
-<marker id="arrow0" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#56728B"/></marker>
-<marker id="arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#A03F31"/></marker>
-<marker id="arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#086C66"/></marker>
-<marker id="arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#2454A0"/></marker>
-<marker id="arrow4" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="white"/></marker>
+<marker id="arrow0" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#102B46"/></marker>
+<marker id="arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#086C66"/></marker>
 </defs>
-<rect x="0" y="0" width="1120" height="360" rx="12" fill="#F1F6FA" stroke="none" stroke-width="1.5"/>
-<text x="24" y="36" text-anchor="start" font-size="18" fill="#3A556D" font-weight="700">課金が発生する前</text>
-<text x="268" y="36" text-anchor="start" font-size="18" fill="#3A556D" font-weight="700">判定と検索</text>
-<text x="884" y="36" text-anchor="start" font-size="18" fill="#3A556D" font-weight="700">回答を返す</text>
+<rect x="0" y="0" width="1120" height="360" rx="0" fill="#FFFFFF" stroke="none" stroke-width="1.5"/>
+<text x="24" y="36" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">有料の AI 処理の前</text>
+<text x="268" y="36" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">判定と検索</text>
+<text x="884" y="36" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">回答を返す</text>
 <rect x="24" y="61" width="186" height="88" rx="9" fill="#102B46" stroke="#102B46" stroke-width="1.5"/>
-<text x="117.0" y="99.0" text-anchor="middle" font-size="21" fill="white" font-weight="700">費用を予約</text>
-<text x="117.0" y="125.0" text-anchor="middle" font-size="17" fill="#CBDAE9" font-weight="500">最大額と同時枠</text>
-<rect x="266" y="61" width="235" height="88" rx="9" fill="#E6EEFE" stroke="#93B2EB" stroke-width="1.5"/>
-<text x="383.5" y="99.0" text-anchor="middle" font-size="21" fill="#2454A0" font-weight="700">Jev・Embedding</text>
-<text x="383.5" y="125.0" text-anchor="middle" font-size="17" fill="#3A556D" font-weight="500">検索先を選びベクトル化</text>
-<rect x="553" y="61" width="268" height="88" rx="9" fill="#E6EEFE" stroke="#93B2EB" stroke-width="1.5"/>
-<text x="687.0" y="99.0" text-anchor="middle" font-size="21" fill="#2454A0" font-weight="700">Vectorize・Rerank</text>
-<text x="687.0" y="125.0" text-anchor="middle" font-size="17" fill="#3A556D" font-weight="500">候補を集めて上位 6 件へ</text>
-<rect x="884" y="61" width="212" height="88" rx="9" fill="#D8F3ED" stroke="#71BDB1" stroke-width="1.5"/>
-<text x="990.0" y="99.0" text-anchor="middle" font-size="21" fill="#086C66" font-weight="700">回答生成</text>
-<text x="990.0" y="125.0" text-anchor="middle" font-size="17" fill="#3A556D" font-weight="500">最大 2,048 トークン</text>
-<path d="M210 105 L264 105" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<path d="M501 105 L551 105" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<rect x="553" y="213" width="268" height="82" rx="9" fill="#FFFFFF" stroke="#B0C4D3" stroke-width="1.5"/>
+<text x="117.0" y="99.0" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">費用を予約</text>
+<text x="117.0" y="125.0" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">最大額と同時枠</text>
+<rect x="266" y="61" width="235" height="88" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="383.5" y="99.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">Jev・Embedding</text>
+<text x="383.5" y="125.0" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">検索先を選びベクトル化</text>
+<rect x="553" y="61" width="268" height="88" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="687.0" y="99.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">Vectorize・Rerank</text>
+<text x="687.0" y="125.0" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">候補を集めて上位 6 件へ</text>
+<rect x="884" y="61" width="212" height="88" rx="9" fill="#086C66" stroke="#086C66" stroke-width="1.5"/>
+<text x="990.0" y="99.0" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">回答生成</text>
+<text x="990.0" y="125.0" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">最大 2,048 トークン</text>
+<path d="M210 105 L264 105" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<path d="M501 105 L551 105" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="553" y="213" width="268" height="82" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="687.0" y="248.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">Jev が根拠を評価</text>
-<text x="687.0" y="274.0" text-anchor="middle" font-size="17" fill="#3A556D" font-weight="500">初回と追加後の最大 2 回</text>
-<path d="M687 149 L687 211" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<path d="M821 254 L990 254 L990 151" stroke="#086C66" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow2)"/>
+<text x="687.0" y="274.0" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">初回と追加後の最大 2 回</text>
+<path d="M687 149 L687 211" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<path d="M821 254 L990 254 L990 151" stroke="#086C66" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow1)"/>
 <text x="924" y="239" text-anchor="middle" font-size="19" fill="#086C66" font-weight="700">十分</text>
-<rect x="266" y="213" width="235" height="82" rx="9" fill="#FFF1D8" stroke="#E8B871" stroke-width="1.5"/>
-<text x="383.5" y="248.0" text-anchor="middle" font-size="21" fill="#B34C0E" font-weight="700">未検索分を追加</text>
-<text x="383.5" y="274.0" text-anchor="middle" font-size="17" fill="#3A556D" font-weight="500">許可済みの範囲で 1 回</text>
-<path d="M553 254 L503 254" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<path d="M384 213 L384 179 L588 179 L588 151" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<path d="M117 149 L117 208" stroke="#A03F31" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow1)"/>
-<rect x="24" y="210" width="186" height="85" rx="9" fill="#FDEBE5" stroke="#EFA794" stroke-width="1.5"/>
-<text x="117.0" y="246.5" text-anchor="middle" font-size="21" fill="#A03F31" font-weight="700">予約不可</text>
-<text x="117.0" y="272.5" text-anchor="middle" font-size="17" fill="#3A556D" font-weight="500">429 または 503</text>
-<text x="687" y="336" text-anchor="middle" font-size="20" fill="#3A556D" font-weight="700">根拠が足りなければ生成を省略し、資料不足を返す</text>
+<rect x="266" y="213" width="235" height="82" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="383.5" y="248.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">未検索分を追加</text>
+<text x="383.5" y="274.0" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">許可済みの範囲で 1 回</text>
+<path d="M553 254 L503 254" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<path d="M384 213 L384 179 L588 179 L588 151" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<path d="M117 149 L117 208" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="24" y="210" width="186" height="85" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="3.2" stroke-dasharray="9 5"/>
+<text x="117.0" y="246.5" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">予約不可</text>
+<text x="117.0" y="272.5" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">429 または 503</text>
+<text x="687" y="336" text-anchor="middle" font-size="20" fill="#102B46" font-weight="700">根拠が足りなければ生成を省略し、資料不足を返す</text>
 </svg>

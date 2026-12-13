@@ -2,52 +2,49 @@
 <title>SSE の障害調査例</title>
 <desc>HTTP 200 のあとに通信が失敗した事例を、同じリクエストIDで監査まで追跡する。</desc>
 <defs><style>text{font-family:'Noto Sans CJK JP','Hiragino Sans','Yu Gothic','Meiryo',sans-serif}</style>
-<marker id="arrow0" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#56728B"/></marker>
-<marker id="arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#A03F31"/></marker>
-<marker id="arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#086C66"/></marker>
-<marker id="arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#2454A0"/></marker>
-<marker id="arrow4" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="white"/></marker>
+<marker id="arrow0" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#102B46"/></marker>
+<marker id="arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#086C66"/></marker>
 </defs>
-<rect x="0" y="0" width="1120" height="360" rx="12" fill="#F1F6FA" stroke="none" stroke-width="1.5"/>
-<text x="26" y="36" text-anchor="start" font-size="18" fill="#3A556D" font-weight="700">調査例　X-Request-ID で Worker の記録をたどる</text>
-<text x="114" y="79" text-anchor="middle" font-size="18" fill="#3A556D" font-weight="700">0 ms</text>
-<rect x="24" y="95" width="180" height="70" rx="9" fill="#E6EEFE" stroke="#93B2EB" stroke-width="1.5"/>
-<text x="114.0" y="124.0" text-anchor="middle" font-size="20" fill="#2454A0" font-weight="700">認証成功</text>
-<text x="114.0" y="150.0" text-anchor="middle" font-size="16" fill="#3A556D" font-weight="500">auth.ok</text>
-<path d="M204 130 L245 130" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<text x="337" y="79" text-anchor="middle" font-size="18" fill="#3A556D" font-weight="700">120 ms</text>
-<rect x="247" y="95" width="180" height="70" rx="9" fill="#E6EEFE" stroke="#93B2EB" stroke-width="1.5"/>
-<text x="337.0" y="124.0" text-anchor="middle" font-size="20" fill="#2454A0" font-weight="700">費用予約</text>
-<text x="337.0" y="150.0" text-anchor="middle" font-size="16" fill="#3A556D" font-weight="500">quota.reserved</text>
-<path d="M427 130 L468 130" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<text x="560" y="79" text-anchor="middle" font-size="18" fill="#3A556D" font-weight="700">180 ms</text>
-<rect x="470" y="95" width="180" height="70" rx="9" fill="#FFFFFF" stroke="#B0C4D3" stroke-width="1.5"/>
+<rect x="0" y="0" width="1120" height="360" rx="0" fill="#FFFFFF" stroke="none" stroke-width="1.5"/>
+<text x="26" y="36" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">調査例　X-Request-ID で Worker の記録をたどる</text>
+<text x="114" y="79" text-anchor="middle" font-size="18" fill="#102B46" font-weight="700">0 ms</text>
+<rect x="24" y="95" width="180" height="70" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="114.0" y="124.0" text-anchor="middle" font-size="20" fill="#102B46" font-weight="700">認証成功</text>
+<text x="114.0" y="150.0" text-anchor="middle" font-size="16" fill="#102B46" font-weight="500">auth.ok</text>
+<path d="M204 130 L245 130" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<text x="337" y="79" text-anchor="middle" font-size="18" fill="#102B46" font-weight="700">120 ms</text>
+<rect x="247" y="95" width="180" height="70" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="337.0" y="124.0" text-anchor="middle" font-size="20" fill="#102B46" font-weight="700">費用予約</text>
+<text x="337.0" y="150.0" text-anchor="middle" font-size="16" fill="#102B46" font-weight="500">quota.reserved</text>
+<path d="M427 130 L468 130" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<text x="560" y="79" text-anchor="middle" font-size="18" fill="#102B46" font-weight="700">180 ms</text>
+<rect x="470" y="95" width="180" height="70" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="560.0" y="124.0" text-anchor="middle" font-size="20" fill="#102B46" font-weight="700">HTTP 200</text>
-<text x="560.0" y="150.0" text-anchor="middle" font-size="16" fill="#3A556D" font-weight="500">sse.open</text>
-<path d="M650 130 L691 130" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<text x="783" y="79" text-anchor="middle" font-size="18" fill="#3A556D" font-weight="700">3,100 ms</text>
-<rect x="693" y="95" width="180" height="70" rx="9" fill="#D8F3ED" stroke="#71BDB1" stroke-width="1.5"/>
-<text x="783.0" y="124.0" text-anchor="middle" font-size="20" fill="#086C66" font-weight="700">回答の一部</text>
-<text x="783.0" y="150.0" text-anchor="middle" font-size="16" fill="#3A556D" font-weight="500">sse.first_delta</text>
-<path d="M873 130 L914 130" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<text x="1006" y="79" text-anchor="middle" font-size="18" fill="#3A556D" font-weight="700">8,420 ms</text>
-<rect x="916" y="95" width="180" height="70" rx="9" fill="#FDEBE5" stroke="#EFA794" stroke-width="1.5"/>
-<text x="1006.0" y="124.0" text-anchor="middle" font-size="20" fill="#A03F31" font-weight="700">上流が切断</text>
-<text x="1006.0" y="150.0" text-anchor="middle" font-size="16" fill="#3A556D" font-weight="500">sse.error</text>
-<path d="M337 165 L337 218" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)" stroke-dasharray="7 6"/>
-<path d="M1006 165 L1006 218" stroke="#A03F31" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow1)" stroke-dasharray="7 6"/>
-<rect x="24" y="218" width="1072" height="115" rx="9" fill="#FFFFFF" stroke="#B0C4D3" stroke-width="1.5"/>
+<text x="560.0" y="150.0" text-anchor="middle" font-size="16" fill="#102B46" font-weight="500">sse.open</text>
+<path d="M650 130 L691 130" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<text x="783" y="79" text-anchor="middle" font-size="18" fill="#102B46" font-weight="700">3,100 ms</text>
+<rect x="693" y="95" width="180" height="70" rx="9" fill="#086C66" stroke="#086C66" stroke-width="1.5"/>
+<text x="783.0" y="124.0" text-anchor="middle" font-size="20" fill="#FFFFFF" font-weight="700">回答の一部</text>
+<text x="783.0" y="150.0" text-anchor="middle" font-size="16" fill="#FFFFFF" font-weight="500">sse.first_delta</text>
+<path d="M873 130 L914 130" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<text x="1006" y="79" text-anchor="middle" font-size="18" fill="#102B46" font-weight="700">8,420 ms</text>
+<rect x="916" y="95" width="180" height="70" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="3.2" stroke-dasharray="9 5"/>
+<text x="1006.0" y="124.0" text-anchor="middle" font-size="20" fill="#102B46" font-weight="700">上流が切断</text>
+<text x="1006.0" y="150.0" text-anchor="middle" font-size="16" fill="#102B46" font-weight="500">sse.error</text>
+<path d="M337 165 L337 218" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)" stroke-dasharray="7 6"/>
+<path d="M1006 165 L1006 218" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)" stroke-dasharray="7 6"/>
+<rect x="24" y="218" width="1072" height="115" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="48" y="253" text-anchor="start" font-size="18" fill="#102B46" font-weight="700">操作 ID で照合</text>
-<text x="48" y="294" text-anchor="start" font-size="17" fill="#3A556D" font-weight="500">D1・R2 の監査記録</text>
-<rect x="252" y="239" width="220" height="74" rx="9" fill="#E6EEFE" stroke="#93B2EB" stroke-width="1.5"/>
-<text x="362.0" y="270.0" text-anchor="middle" font-size="20" fill="#2454A0" font-weight="700">予約を確認</text>
-<text x="362.0" y="296.0" text-anchor="middle" font-size="17" fill="#3A556D" font-weight="500">operation_id</text>
-<path d="M472 276 L548 276" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<rect x="550" y="239" width="220" height="74" rx="9" fill="#FFF1D8" stroke="#E8B871" stroke-width="1.5"/>
-<text x="660.0" y="270.0" text-anchor="middle" font-size="20" fill="#B34C0E" font-weight="700">課金結果は未確定</text>
-<text x="660.0" y="296.0" text-anchor="middle" font-size="17" fill="#3A556D" font-weight="500">unknown</text>
-<path d="M770 276 L846 276" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<rect x="849" y="239" width="220" height="74" rx="9" fill="#D8F3ED" stroke="#71BDB1" stroke-width="1.5"/>
-<text x="959.0" y="270.0" text-anchor="middle" font-size="20" fill="#086C66" font-weight="700">利用明細と照合</text>
-<text x="959.0" y="296.0" text-anchor="middle" font-size="17" fill="#3A556D" font-weight="500">二重生成を防ぐ</text>
+<text x="48" y="294" text-anchor="start" font-size="17" fill="#102B46" font-weight="500">D1・R2 の監査記録</text>
+<rect x="252" y="239" width="220" height="74" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="362.0" y="270.0" text-anchor="middle" font-size="20" fill="#102B46" font-weight="700">予約を確認</text>
+<text x="362.0" y="296.0" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">operation_id</text>
+<path d="M472 276 L548 276" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="550" y="239" width="220" height="74" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="660.0" y="270.0" text-anchor="middle" font-size="20" fill="#102B46" font-weight="700">課金結果は未確定</text>
+<text x="660.0" y="296.0" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">unknown</text>
+<path d="M770 276 L846 276" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="849" y="239" width="220" height="74" rx="9" fill="#086C66" stroke="#086C66" stroke-width="1.5"/>
+<text x="959.0" y="270.0" text-anchor="middle" font-size="20" fill="#FFFFFF" font-weight="700">利用明細と照合</text>
+<text x="959.0" y="296.0" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">二重生成を防ぐ</text>
 </svg>

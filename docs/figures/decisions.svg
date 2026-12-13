@@ -2,50 +2,47 @@
 <title>障害発生時の判断</title>
 <desc>検証不能は停止、発行系の障害は既存トークンのみ、生成失敗時は安全な場合のみ切替。</desc>
 <defs><style>text{font-family:'Noto Sans CJK JP','Hiragino Sans','Yu Gothic','Meiryo',sans-serif}</style>
-<marker id="arrow0" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#56728B"/></marker>
-<marker id="arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#A03F31"/></marker>
-<marker id="arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#086C66"/></marker>
-<marker id="arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#2454A0"/></marker>
-<marker id="arrow4" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="white"/></marker>
+<marker id="arrow0" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#102B46"/></marker>
+<marker id="arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#086C66"/></marker>
 </defs>
-<rect x="0" y="0" width="1120" height="360" rx="12" fill="#F1F6FA" stroke="none" stroke-width="1.5"/>
-<text x="24" y="33" text-anchor="start" font-size="18" fill="#3A556D" font-weight="700">障害箇所</text>
-<text x="347" y="33" text-anchor="start" font-size="18" fill="#3A556D" font-weight="700">確認できること</text>
-<text x="766" y="33" text-anchor="start" font-size="18" fill="#3A556D" font-weight="700">API の動作</text>
-<rect x="24" y="47" width="258" height="65" rx="9" fill="#FFFFFF" stroke="#B0C4D3" stroke-width="1.5"/>
+<rect x="0" y="0" width="1120" height="360" rx="0" fill="#FFFFFF" stroke="none" stroke-width="1.5"/>
+<text x="24" y="33" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">障害箇所</text>
+<text x="347" y="33" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">確認できること</text>
+<text x="766" y="33" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">API の動作</text>
+<rect x="24" y="47" width="258" height="65" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="153.0" y="86.5" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">認可サーバー</text>
-<path d="M282 79 L345 79" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<rect x="347" y="47" width="354" height="65" rx="9" fill="#FFFFFF" stroke="#B0C4D3" stroke-width="1.5"/>
+<path d="M282 79 L345 79" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="347" y="47" width="354" height="65" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="524.0" y="86.5" text-anchor="middle" font-size="19" fill="#102B46" font-weight="700">発行済みの署名・送信者が有効</text>
-<path d="M701 79 L764 79" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<rect x="766" y="47" width="330" height="65" rx="9" fill="#D8F3ED" stroke="#71BDB1" stroke-width="1.5"/>
-<text x="931.0" y="73.5" text-anchor="middle" font-size="20" fill="#086C66" font-weight="700">期限内は質問を継続</text>
-<text x="931.0" y="99.5" text-anchor="middle" font-size="16" fill="#3A556D" font-weight="500">新規発行と更新は停止</text>
-<rect x="24" y="124" width="258" height="65" rx="9" fill="#FFFFFF" stroke="#B0C4D3" stroke-width="1.5"/>
+<path d="M701 79 L764 79" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="766" y="47" width="330" height="65" rx="9" fill="#086C66" stroke="#086C66" stroke-width="1.5"/>
+<text x="931.0" y="73.5" text-anchor="middle" font-size="20" fill="#FFFFFF" font-weight="700">期限内は質問を継続</text>
+<text x="931.0" y="99.5" text-anchor="middle" font-size="16" fill="#FFFFFF" font-weight="500">新規発行と更新は停止</text>
+<rect x="24" y="124" width="258" height="65" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="153.0" y="163.5" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">再利用検査・残高</text>
-<path d="M282 156 L345 156" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<rect x="347" y="124" width="354" height="65" rx="9" fill="#FFFFFF" stroke="#B0C4D3" stroke-width="1.5"/>
-<text x="524.0" y="163.5" text-anchor="middle" font-size="19" fill="#102B46" font-weight="700">未使用または予算内と判定できない</text>
-<path d="M701 156 L764 156" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<rect x="766" y="124" width="330" height="65" rx="9" fill="#FDEBE5" stroke="#EFA794" stroke-width="1.5"/>
-<text x="931.0" y="150.5" text-anchor="middle" font-size="20" fill="#A03F31" font-weight="700">新しい処理を止める</text>
-<text x="931.0" y="176.5" text-anchor="middle" font-size="16" fill="#3A556D" font-weight="500">503 を返し、推論は開始しない</text>
-<rect x="24" y="201" width="258" height="65" rx="9" fill="#FFFFFF" stroke="#B0C4D3" stroke-width="1.5"/>
+<path d="M282 156 L345 156" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="347" y="124" width="354" height="65" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="524.0" y="163.5" text-anchor="middle" font-size="19" fill="#102B46" font-weight="700">再利用の有無や残高を確認できない</text>
+<path d="M701 156 L764 156" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="766" y="124" width="330" height="65" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="3.2" stroke-dasharray="9 5"/>
+<text x="931.0" y="150.5" text-anchor="middle" font-size="20" fill="#102B46" font-weight="700">新しい処理を止める</text>
+<text x="931.0" y="176.5" text-anchor="middle" font-size="16" fill="#102B46" font-weight="500">503 を返し、推論は開始しない</text>
+<rect x="24" y="201" width="258" height="65" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="153.0" y="240.5" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">回答モデル</text>
-<path d="M282 233 L345 233" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<rect x="347" y="201" width="354" height="65" rx="9" fill="#FFFFFF" stroke="#B0C4D3" stroke-width="1.5"/>
+<path d="M282 233 L345 233" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="347" y="201" width="354" height="65" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="524.0" y="240.5" text-anchor="middle" font-size="19" fill="#102B46" font-weight="700">本文送出前で切替条件を満たす</text>
-<path d="M701 233 L764 233" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<rect x="766" y="201" width="330" height="65" rx="9" fill="#E6EEFE" stroke="#93B2EB" stroke-width="1.5"/>
-<text x="931.0" y="227.5" text-anchor="middle" font-size="20" fill="#2454A0" font-weight="700">代替モデルを 1 回だけ試す</text>
-<text x="931.0" y="253.5" text-anchor="middle" font-size="16" fill="#3A556D" font-weight="500">許可済みの送信先・予算内に限定</text>
-<rect x="24" y="278" width="258" height="65" rx="9" fill="#FFFFFF" stroke="#B0C4D3" stroke-width="1.5"/>
+<path d="M701 233 L764 233" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="766" y="201" width="330" height="65" rx="9" fill="#086C66" stroke="#086C66" stroke-width="1.5"/>
+<text x="931.0" y="227.5" text-anchor="middle" font-size="20" fill="#FFFFFF" font-weight="700">代替モデルを 1 回だけ試す</text>
+<text x="931.0" y="253.5" text-anchor="middle" font-size="16" fill="#FFFFFF" font-weight="500">許可済みの送信先・予算内に限定</text>
+<rect x="24" y="278" width="258" height="65" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="153.0" y="317.5" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">SSE の途中</text>
-<path d="M282 310 L345 310" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<rect x="347" y="278" width="354" height="65" rx="9" fill="#FFFFFF" stroke="#B0C4D3" stroke-width="1.5"/>
+<path d="M282 310 L345 310" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="347" y="278" width="354" height="65" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="524.0" y="317.5" text-anchor="middle" font-size="19" fill="#102B46" font-weight="700">回答の一部をすでに送出している</text>
-<path d="M701 310 L764 310" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<rect x="766" y="278" width="330" height="65" rx="9" fill="#FFF1D8" stroke="#E8B871" stroke-width="1.5"/>
-<text x="931.0" y="304.5" text-anchor="middle" font-size="20" fill="#B34C0E" font-weight="700">再生成せず失敗として記録</text>
-<text x="931.0" y="330.5" text-anchor="middle" font-size="16" fill="#3A556D" font-weight="500">可能なら error で終了</text>
+<path d="M701 310 L764 310" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="766" y="278" width="330" height="65" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="3.2" stroke-dasharray="9 5"/>
+<text x="931.0" y="304.5" text-anchor="middle" font-size="20" fill="#102B46" font-weight="700">再生成せず失敗として記録</text>
+<text x="931.0" y="330.5" text-anchor="middle" font-size="16" fill="#102B46" font-weight="500">可能なら error で終了</text>
 </svg>

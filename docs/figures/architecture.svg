@@ -2,54 +2,51 @@
 <title>Cloudflare を中心にした本番構成</title>
 <desc>利用者はゾーンを通り Auth と API に接続。API は鍵と予算を検証してから検索と推論を開始する。監査イベントを非同期に保管する。</desc>
 <defs><style>text{font-family:'Noto Sans CJK JP','Hiragino Sans','Yu Gothic','Meiryo',sans-serif}</style>
-<marker id="arrow0" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#56728B"/></marker>
-<marker id="arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#A03F31"/></marker>
-<marker id="arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#086C66"/></marker>
-<marker id="arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#2454A0"/></marker>
-<marker id="arrow4" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="white"/></marker>
+<marker id="arrow0" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#102B46"/></marker>
+<marker id="arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#086C66"/></marker>
 </defs>
-<rect x="0" y="0" width="1120" height="360" rx="12" fill="#F1F6FA" stroke="none" stroke-width="1.5"/>
-<text x="22" y="32" text-anchor="start" font-size="18" fill="#3A556D" font-weight="700">公開入口</text>
-<text x="247" y="32" text-anchor="start" font-size="18" fill="#3A556D" font-weight="700">Cloudflare Workers</text>
-<text x="518" y="32" text-anchor="start" font-size="18" fill="#3A556D" font-weight="700">処理を許可する条件</text>
-<text x="831" y="32" text-anchor="start" font-size="18" fill="#3A556D" font-weight="700">検索と推論</text>
+<rect x="0" y="0" width="1120" height="360" rx="0" fill="#FFFFFF" stroke="none" stroke-width="1.5"/>
+<text x="22" y="32" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">公開入口</text>
+<text x="247" y="32" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">Cloudflare Workers</text>
+<text x="518" y="32" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">処理を許可する条件</text>
+<text x="831" y="32" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">検索と推論</text>
 <rect x="22" y="64" width="170" height="64" rx="9" fill="#102B46" stroke="#102B46" stroke-width="1.5"/>
-<text x="107.0" y="103.0" text-anchor="middle" font-size="21" fill="white" font-weight="700">クライアント</text>
-<path d="M107 128 L107 157" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<rect x="22" y="159" width="170" height="84" rx="9" fill="#E6EEFE" stroke="#93B2EB" stroke-width="1.5"/>
-<text x="107.0" y="195.0" text-anchor="middle" font-size="21" fill="#2454A0" font-weight="700">TLS・WAF</text>
-<text x="107.0" y="221.0" text-anchor="middle" font-size="17" fill="#3A556D" font-weight="500">ホストを限定</text>
-<path d="M192 201 L218 201 L218 89 L246 89" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<path d="M218 201 L246 201" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<rect x="248" y="53" width="215" height="72" rx="9" fill="#E6EEFE" stroke="#93B2EB" stroke-width="1.5"/>
-<text x="355.5" y="83.0" text-anchor="middle" font-size="21" fill="#2454A0" font-weight="700">Auth Worker</text>
-<text x="355.5" y="109.0" text-anchor="middle" font-size="17" fill="#3A556D" font-weight="500">ログイン・発行</text>
-<rect x="248" y="162" width="215" height="79" rx="9" fill="#E6EEFE" stroke="#93B2EB" stroke-width="1.5"/>
-<text x="355.5" y="195.5" text-anchor="middle" font-size="21" fill="#2454A0" font-weight="700">API Worker</text>
-<text x="355.5" y="221.5" text-anchor="middle" font-size="17" fill="#3A556D" font-weight="500">POST /rag</text>
-<path d="M463 89 L516 89" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<rect x="518" y="53" width="245" height="72" rx="9" fill="#FFFFFF" stroke="#B0C4D3" stroke-width="1.5"/>
+<text x="107.0" y="103.0" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">クライアント</text>
+<path d="M107 128 L107 157" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="22" y="159" width="170" height="84" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="107.0" y="195.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">TLS・WAF</text>
+<text x="107.0" y="221.0" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">ホストを限定</text>
+<path d="M192 201 L218 201 L218 89 L246 89" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<path d="M218 201 L246 201" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="248" y="53" width="215" height="72" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="355.5" y="83.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">Auth Worker</text>
+<text x="355.5" y="109.0" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">ログイン・発行</text>
+<rect x="248" y="162" width="215" height="79" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="355.5" y="195.5" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">API Worker</text>
+<text x="355.5" y="221.5" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">POST /rag</text>
+<path d="M463 89 L516 89" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="518" y="53" width="245" height="72" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="640.5" y="83.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">本人確認・同意</text>
-<text x="640.5" y="109.0" text-anchor="middle" font-size="17" fill="#3A556D" font-weight="500">Grant DO・登録情報</text>
-<path d="M463 201 L516 201" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
-<rect x="518" y="162" width="245" height="79" rx="9" fill="#D8F3ED" stroke="#71BDB1" stroke-width="1.5"/>
-<text x="640.5" y="195.5" text-anchor="middle" font-size="21" fill="#086C66" font-weight="700">送信者検証・予算</text>
-<text x="640.5" y="221.5" text-anchor="middle" font-size="17" fill="#3A556D" font-weight="500">Replay DO・Quota DO</text>
-<path d="M763 201 L796 201 L796 80 L829 80" stroke="#086C66" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow2)"/>
-<path d="M796 158 L829 158" stroke="#086C66" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow2)"/>
-<path d="M796 201 L796 236 L829 236" stroke="#086C66" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow2)"/>
-<rect x="831" y="47" width="266" height="66" rx="9" fill="#FFFFFF" stroke="#B0C4D3" stroke-width="1.5"/>
+<text x="640.5" y="109.0" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">Grant DO・登録情報</text>
+<path d="M463 201 L516 201" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
+<rect x="518" y="162" width="245" height="79" rx="9" fill="#086C66" stroke="#086C66" stroke-width="1.5"/>
+<text x="640.5" y="195.5" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">送信者検証・予算</text>
+<text x="640.5" y="221.5" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">Replay DO・Quota DO</text>
+<path d="M763 201 L796 201 L796 80 L829 80" stroke="#086C66" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow1)"/>
+<path d="M796 158 L829 158" stroke="#086C66" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow1)"/>
+<path d="M796 201 L796 236 L829 236" stroke="#086C66" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow1)"/>
+<rect x="831" y="47" width="266" height="66" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="964.0" y="74.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">Vectorize</text>
-<text x="964.0" y="100.0" text-anchor="middle" font-size="17" fill="#3A556D" font-weight="500">公開中の Index</text>
-<rect x="831" y="125" width="266" height="66" rx="9" fill="#FFFFFF" stroke="#B0C4D3" stroke-width="1.5"/>
+<text x="964.0" y="100.0" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">公開中の Index</text>
+<rect x="831" y="125" width="266" height="66" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="964.0" y="152.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">Workers AI</text>
-<text x="964.0" y="178.0" text-anchor="middle" font-size="16" fill="#3A556D" font-weight="500">Cloudflare AI Gateway 経由</text>
-<rect x="831" y="203" width="266" height="66" rx="9" fill="#FFF1D8" stroke="#E8B871" stroke-width="1.5"/>
-<text x="964.0" y="230.0" text-anchor="middle" font-size="21" fill="#B34C0E" font-weight="700">Jev・Claude</text>
-<text x="964.0" y="256.0" text-anchor="middle" font-size="16" fill="#3A556D" font-weight="500">Vercel 経由・Anthropic 直結</text>
-<path d="M350 125 L350 160" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" stroke-dasharray="7 6"/>
-<text x="362" y="150" text-anchor="start" font-size="16" fill="#3A556D" font-weight="500">公開鍵を事前配布</text>
-<path d="M641 241 L641 286" stroke="#56728B" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)" stroke-dasharray="7 6"/>
-<rect x="22" y="288" width="1075" height="53" rx="9" fill="#E1EAF2" stroke="none" stroke-width="1.5"/>
+<text x="964.0" y="178.0" text-anchor="middle" font-size="16" fill="#102B46" font-weight="500">Cloudflare AI Gateway 経由</text>
+<rect x="831" y="203" width="266" height="66" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
+<text x="964.0" y="230.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">Jev・Claude</text>
+<text x="964.0" y="256.0" text-anchor="middle" font-size="16" fill="#102B46" font-weight="500">Vercel 経由・Anthropic 直結</text>
+<path d="M350 125 L350 160" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" stroke-dasharray="7 6"/>
+<text x="362" y="150" text-anchor="start" font-size="16" fill="#102B46" font-weight="500">公開鍵を事前配布</text>
+<path d="M641 241 L641 286" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)" stroke-dasharray="7 6"/>
+<rect x="22" y="288" width="1075" height="53" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="560" y="322" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">認可・費用の監査記録　　台帳 → Queues → Audit Worker → D1・非公開 R2</text>
 </svg>
