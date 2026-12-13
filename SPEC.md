@@ -1,6 +1,6 @@
 # Cloudflare × Jev OSS向け自前RAG 実装計画
 
-現行のファイル配置と挙動は実装ガイドで確認できます。[全体構成とデータ登録](./docs/architecture.md) · [Hono RAG API の処理とテスト例](./docs/rag-api.md)
+現行のファイル配置と挙動は実装ガイドで確認できます。[全体構成とデータ登録](./docs/現行実装/01_全体構成とデータ登録.md) · [Hono RAG API の処理とテスト例](./docs/現行実装/02_回答処理とAPIのテスト.md)
 
 ## 1. プロジェクト概要
 
