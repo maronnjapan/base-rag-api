@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="360" viewBox="0 0 1120 360" role="img">
-<title>質問に必要な金額を見積もる</title>
-<desc>検索・評価・生成の最大額を足す。金額は全て説明用。</desc>
+<title>質問 1 件の費用の内訳</title>
+<desc>検索、評価、生成の最大費用を合計すると 0.025 USD になります。金額は説明用の例です。</desc>
 <defs><style>text{font-family:'Noto Sans CJK JP','Hiragino Sans','Yu Gothic','Meiryo',sans-serif}</style>
 <marker id="arrow0" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#102B46"/></marker>
 <marker id="arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#086C66"/></marker>
@@ -11,16 +11,16 @@
 <text x="189" y="106" text-anchor="middle" font-size="23" fill="#102B46" font-weight="700">検索</text>
 <text x="189" y="163" text-anchor="middle" font-size="41" fill="#086C66" font-weight="700">0.003</text>
 <text x="375" y="141" text-anchor="middle" font-size="28" fill="#102B46" font-weight="700">＋</text>
-<text x="189" y="231" text-anchor="middle" font-size="19" fill="#102B46" font-weight="500">関連する資料を探す</text>
+<text x="189" y="231" text-anchor="middle" font-size="19" fill="#102B46" font-weight="500">関連資料の検索</text>
 <rect x="395" y="67" width="330" height="125" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="560" y="106" text-anchor="middle" font-size="23" fill="#102B46" font-weight="700">評価</text>
 <text x="560" y="163" text-anchor="middle" font-size="41" fill="#086C66" font-weight="700">0.002</text>
 <text x="746" y="141" text-anchor="middle" font-size="28" fill="#102B46" font-weight="700">＋</text>
-<text x="560" y="231" text-anchor="middle" font-size="19" fill="#102B46" font-weight="500">根拠が十分か確かめる</text>
+<text x="560" y="231" text-anchor="middle" font-size="19" fill="#102B46" font-weight="500">根拠の判定</text>
 <rect x="766" y="67" width="330" height="125" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="931" y="106" text-anchor="middle" font-size="23" fill="#102B46" font-weight="700">生成</text>
 <text x="931" y="163" text-anchor="middle" font-size="41" fill="#086C66" font-weight="700">0.020</text>
-<text x="931" y="231" text-anchor="middle" font-size="19" fill="#102B46" font-weight="500">回答文を作る</text>
+<text x="931" y="231" text-anchor="middle" font-size="19" fill="#102B46" font-weight="500">回答文の生成</text>
 <path d="M189 249 L189 267 L931 267 L931 249" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none"/>
 <path d="M560 267 L560 286" stroke="#086C66" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow1)"/>
 <rect x="302" y="288" width="516" height="63" rx="9" fill="#086C66" stroke="#086C66" stroke-width="1.5"/>

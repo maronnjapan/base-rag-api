@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="360" viewBox="0 0 1120 360" role="img">
 <title>方式別のトークン発行と検証</title>
-<desc>DPoP は鍵と署名、mTLS は証明書を照合でトークンを照合する。どちらも権限を確認する。</desc>
+<desc>DPoP では通信ごとの署名と公開鍵が、mTLS では接続時の証明書が照合されます。どちらの方式でも資料の閲覧権限が確認されます。</desc>
 <defs><style>text{font-family:'Noto Sans CJK JP','Hiragino Sans','Yu Gothic','Meiryo',sans-serif}</style>
 <marker id="arrow0" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#102B46"/></marker>
 <marker id="arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#086C66"/></marker>
@@ -14,7 +14,7 @@
 <text x="120.0" y="97.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">アプリ</text>
 <text x="120.0" y="123.0" text-anchor="middle" font-size="19" fill="#102B46" font-weight="500">DPoP</text>
 <rect x="269" y="58" width="245" height="90" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
-<text x="391.5" y="97.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">公開鍵に紐づける</text>
+<text x="391.5" y="97.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">公開鍵との対応</text>
 <text x="391.5" y="123.0" text-anchor="middle" font-size="18" fill="#102B46" font-weight="500">端末の鍵を登録</text>
 <rect x="570" y="58" width="252" height="90" rx="9" fill="#086C66" stroke="#086C66" stroke-width="1.5"/>
 <text x="696.0" y="97.0" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">今回の署名を検証</text>
@@ -26,7 +26,7 @@
 <text x="120.0" y="231.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">管理サーバー</text>
 <text x="120.0" y="257.0" text-anchor="middle" font-size="19" fill="#102B46" font-weight="500">mTLS</text>
 <rect x="269" y="192" width="245" height="90" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
-<text x="391.5" y="231.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">証明書に紐づける</text>
+<text x="391.5" y="231.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">証明書との対応</text>
 <text x="391.5" y="257.0" text-anchor="middle" font-size="18" fill="#102B46" font-weight="500">証明書を登録</text>
 <rect x="570" y="192" width="252" height="90" rx="9" fill="#086C66" stroke="#086C66" stroke-width="1.5"/>
 <text x="696.0" y="231.0" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">証明書を照合</text>
@@ -40,5 +40,5 @@
 <text x="991" y="151" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">発行者と宛先</text>
 <text x="991" y="191" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">利用権限</text>
 <text x="991" y="231" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">資料の範囲</text>
-<text x="558" y="331" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">方式・鍵・宛先のいずれかが異なる場合は、質問を拒否する</text>
+<text x="558" y="331" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">方式・鍵・宛先のいずれかが異なると、質問は拒否される</text>
 </svg>

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="360" viewBox="0 0 1120 360" role="img">
 <title>検索データを世代単位で切り替える</title>
-<desc>利用中の世代を残し、新しい世代を構築して検査する。切替後も旧世代が安全なら切り戻せる。</desc>
+<desc>担当者は世代 A の公開中に世代 B を作成し、試験後に切り替えます。世代 A を公開しても問題がなければ元に戻せます。</desc>
 <defs><style>text{font-family:'Noto Sans CJK JP','Hiragino Sans','Yu Gothic','Meiryo',sans-serif}</style>
 <marker id="arrow0" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#102B46"/></marker>
 <marker id="arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#086C66"/></marker>
@@ -26,7 +26,7 @@
 <text x="540.5" y="217.0" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">現在の資料を保持</text>
 <path d="M540 120 L540 161" stroke="#086C66" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow1)"/>
 <rect x="28" y="270" width="279" height="68" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
-<text x="167.5" y="298.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">変更後の原本</text>
+<text x="167.5" y="298.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">更新後の元資料</text>
 <text x="167.5" y="324.0" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">版と設定を記録</text>
 <path d="M307 304 L399 304" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
 <rect x="401" y="270" width="279" height="68" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
@@ -34,14 +34,14 @@
 <text x="540.5" y="324.0" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">件数・検索結果・削除を確認</text>
 <rect x="812" y="163" width="279" height="68" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="951.5" y="191.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">世代 A　退避</text>
-<text x="951.5" y="217.0" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">安全な間だけ保持</text>
+<text x="951.5" y="217.0" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">再公開できる間だけ保持</text>
 <rect x="812" y="270" width="279" height="68" rx="9" fill="#086C66" stroke="#086C66" stroke-width="1.5"/>
 <text x="951.5" y="298.0" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">世代 B　公開中</text>
 <text x="951.5" y="324.0" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">質問ごとに世代を固定</text>
 <path d="M951 120 L951 140 L788 140 L788 304 L810 304" stroke="#086C66" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow1)"/>
 <path d="M1015 120 L1015 161" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)" stroke-dasharray="7 6"/>
 <text x="1029" y="148" text-anchor="start" font-size="16" fill="#102B46" font-weight="700">復帰</text>
-<text x="167" y="254" text-anchor="middle" font-size="16" fill="#102B46" font-weight="700">原本を固定</text>
+<text x="167" y="254" text-anchor="middle" font-size="16" fill="#102B46" font-weight="700">版を固定</text>
 <text x="540" y="254" text-anchor="middle" font-size="16" fill="#102B46" font-weight="700">別名で作成</text>
 <text x="951" y="254" text-anchor="middle" font-size="16" fill="#086C66" font-weight="700">参照先をまとめて変更</text>
 </svg>

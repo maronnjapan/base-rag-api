@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="675" viewBox="0 0 1120 675" role="img">
 <title>DPoP を使った発行と API リクエスト</title>
-<desc>アプリは認可コードの交換と API 呼び出しで異なる署名を使う。署名の再利用検査と費用の予約後に質問を処理する。</desc>
+<desc>認可コードの交換時と質問時には別の署名が使われます。署名が未使用で、費用を予約できた場合だけ質問が処理されます。</desc>
 <defs><style>text{font-family:'Noto Sans CJK JP','Hiragino Sans','Yu Gothic','Meiryo',sans-serif}</style>
 <marker id="arrow0" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#102B46"/></marker>
 <marker id="arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#086C66"/></marker>
@@ -39,8 +39,8 @@
 <text x="855.5" y="517" text-anchor="middle" font-size="18" fill="#102B46" font-weight="500">重複確認・必要な額を確保</text>
 <path d="M709 527 L1002 527" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
 <rect x="197.5" y="547" width="430" height="31" rx="9" fill="#FFFFFF" stroke="none" stroke-width="1.5"/>
-<text x="412.5" y="571" text-anchor="middle" font-size="18" fill="#086C66" font-weight="700">確認を通った質問だけに応答する</text>
+<text x="412.5" y="571" text-anchor="middle" font-size="18" fill="#086C66" font-weight="700">検証後に回答が返される</text>
 <path d="M709 581 L116 581" stroke="#086C66" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow1)" stroke-dasharray="7 6"/>
 <rect x="22" y="607" width="1075" height="52" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="3.2" stroke-dasharray="9 5"/>
-<text x="559.5" y="640.0" text-anchor="middle" font-size="20" fill="#102B46" font-weight="700">同じ proof の再利用は 401、再利用の検査ができないときは 503 で終了</text>
+<text x="559.5" y="640.0" text-anchor="middle" font-size="20" fill="#102B46" font-weight="700">proof が使用済みなら 401、使用履歴を確認できなければ 503 が返される</text>
 </svg>

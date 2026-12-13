@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="360" viewBox="0 0 1120 360" role="img">
-<title>根拠を探して回答を返す</title>
-<desc>最初の検索で根拠が不足するときだけ、未検索の許可済み資料を 1 回追加する。</desc>
+<title>検索結果と回答の関係</title>
+<desc>説明書だけでは根拠が足りない場合に限り、閲覧権限のある未検索の資料が 1 回だけ追加で検索されます。</desc>
 <defs><style>text{font-family:'Noto Sans CJK JP','Hiragino Sans','Yu Gothic','Meiryo',sans-serif}</style>
 <marker id="arrow0" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#102B46"/></marker>
 <marker id="arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#086C66"/></marker>
@@ -10,7 +10,7 @@
 <text x="395" y="37" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">根拠の判定</text>
 <text x="811" y="37" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">質問への返答</text>
 <rect x="24" y="65" width="274" height="86" rx="9" fill="#102B46" stroke="#102B46" stroke-width="1.5"/>
-<text x="161.0" y="102.0" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">説明書を探す</text>
+<text x="161.0" y="102.0" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">説明書の検索</text>
 <text x="161.0" y="128.0" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">許可された資料から開始</text>
 <path d="M298 108 L392 108" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
 <rect x="395" y="65" width="277" height="86" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
@@ -20,7 +20,7 @@
 <text x="742" y="93" text-anchor="middle" font-size="18" fill="#086C66" font-weight="700">十分</text>
 <rect x="811" y="65" width="284" height="86" rx="9" fill="#086C66" stroke="#086C66" stroke-width="1.5"/>
 <text x="953.0" y="102.0" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">回答と出典</text>
-<text x="953.0" y="128.0" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">例を添えて返す</text>
+<text x="953.0" y="128.0" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">例と出典が届く</text>
 <path d="M533 151 L533 223" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
 <text x="550" y="196" text-anchor="start" font-size="18" fill="#102B46" font-weight="700">不足</text>
 <rect x="395" y="225" width="277" height="86" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
@@ -29,13 +29,13 @@
 <path d="M395 268 L300 268" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
 <text x="346" y="250" text-anchor="middle" font-size="18" fill="#102B46" font-weight="700">ある</text>
 <rect x="24" y="225" width="274" height="86" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
-<text x="161.0" y="262.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">追加で探す</text>
+<text x="161.0" y="262.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">追加検索</text>
 <text x="161.0" y="288.0" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">実装・テストなどを 1 回だけ</text>
 <path d="M161 225 L161 189 L343 189 L343 108" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
 <text x="252" y="180" text-anchor="middle" font-size="17" fill="#102B46" font-weight="700">再判定</text>
 <path d="M672 268 L809 268" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
 <text x="742" y="252" text-anchor="middle" font-size="18" fill="#102B46" font-weight="700">ない</text>
 <rect x="811" y="225" width="284" height="86" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="3.2" stroke-dasharray="9 5"/>
-<text x="953.0" y="262.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">資料不足を返す</text>
-<text x="953.0" y="288.0" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">推測では回答しない</text>
+<text x="953.0" y="262.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">資料不足の通知</text>
+<text x="953.0" y="288.0" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">回答は生成されない</text>
 </svg>

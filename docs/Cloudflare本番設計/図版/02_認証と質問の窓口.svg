@@ -1,14 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="360" viewBox="0 0 1120 360" role="img">
-<title>質問と利用許可の入口</title>
-<desc>WAF で接続先を絞り、認証と質問を別々の Worker に渡す。</desc>
+<title>認証と質問の送信先</title>
+<desc>WAF で宛先と送信頻度が確認され、認証と質問のリクエストが別々の Worker に送られます。</desc>
 <defs><style>text{font-family:'Noto Sans CJK JP','Hiragino Sans','Yu Gothic','Meiryo',sans-serif}</style>
 <marker id="arrow0" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#102B46"/></marker>
 <marker id="arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#086C66"/></marker>
 </defs>
 <rect x="0" y="0" width="1120" height="360" rx="0" fill="#FFFFFF" stroke="none" stroke-width="1.5"/>
 <text x="24" y="40" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">接続元</text>
-<text x="315" y="40" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">Cloudflare の入口</text>
-<text x="724" y="40" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">目的ごとの窓口</text>
+<text x="315" y="40" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">Cloudflare での検査</text>
+<text x="724" y="40" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">リクエストの転送先</text>
 <rect x="24" y="123" width="217" height="110" rx="9" fill="#102B46" stroke="#102B46" stroke-width="1.5"/>
 <text x="132.5" y="172.0" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">アプリ・サーバー</text>
 <text x="132.5" y="198.0" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">暗号化して送信</text>
@@ -26,5 +26,5 @@
 <text x="909.5" y="276.0" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">質問の受付　POST /rag</text>
 <path d="M447 233 L447 282" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)" stroke-dasharray="7 6"/>
 <rect x="285" y="284" width="324" height="57" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="3.2" stroke-dasharray="9 5"/>
-<text x="447.0" y="319.5" text-anchor="middle" font-size="19" fill="#102B46" font-weight="700">対象外の宛先はここで拒否</text>
+<text x="447.0" y="319.5" text-anchor="middle" font-size="19" fill="#102B46" font-weight="700">対象外の宛先は拒否される</text>
 </svg>

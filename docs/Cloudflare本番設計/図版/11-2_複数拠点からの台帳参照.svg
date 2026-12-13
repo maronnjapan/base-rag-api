@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="239" viewBox="0 0 1120 239" role="img">
 <title>複数拠点の API と共通の依存先</title>
-<desc>Cloudflare が処理拠点を選ぶ。同じ課金主体は、どの拠点からでも同じ割当先に予約を求める。</desc>
+<desc>処理拠点は Cloudflare で選ばれます。同じ利用者の予約にはどの拠点でも同じ台帳が使われます。</desc>
 <defs><style>text{font-family:'Noto Sans CJK JP','Hiragino Sans','Yu Gothic','Meiryo',sans-serif}</style>
 <marker id="arrow0" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#102B46"/></marker>
 <marker id="arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#086C66"/></marker>
@@ -11,7 +11,7 @@
 <text x="614" y="34" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">共通の依存先</text>
 <rect x="22" y="96" width="221" height="80" rx="9" fill="#102B46" stroke="#102B46" stroke-width="1.5"/>
 <text x="132.5" y="130.0" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">Cloudflare</text>
-<text x="132.5" y="156.0" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">利用者の接続を受ける</text>
+<text x="132.5" y="156.0" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">接続の受付</text>
 <rect x="322" y="54" width="218" height="66" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="431.0" y="81.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">API Worker</text>
 <text x="431.0" y="107.0" text-anchor="middle" font-size="17" fill="#102B46" font-weight="500">拠点 A</text>
@@ -24,7 +24,7 @@
 <path d="M540 185 L576 185 L576 136" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none"/>
 <rect x="614" y="96" width="224" height="80" rx="9" fill="#086C66" stroke="#086C66" stroke-width="1.5"/>
 <text x="726.0" y="130.0" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">台帳 B</text>
-<text x="726.0" y="156.0" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">利用者ごとに固定</text>
+<text x="726.0" y="156.0" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">利用者ごとの割当</text>
 <path d="M838 136 L899 136" stroke="#086C66" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow1)"/>
 <rect x="901" y="96" width="194" height="80" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="998.0" y="130.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">検索・推論</text>

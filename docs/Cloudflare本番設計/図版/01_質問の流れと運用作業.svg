@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="360" viewBox="0 0 1120 360" role="img">
 <title>質問の流れと運用担当の作業</title>
-<desc>1 件の質問に対する四つの工程と、サービスを維持する二つの作業を分けて示す。</desc>
+<desc>質問ごとに受付、予算の予約、回答と精算、記録の順で処理されます。運用担当者は障害に対応し、資料やプログラムを更新します。</desc>
 <defs><style>text{font-family:'Noto Sans CJK JP','Hiragino Sans','Yu Gothic','Meiryo',sans-serif}</style>
 <marker id="arrow0" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#102B46"/></marker>
 <marker id="arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#086C66"/></marker>
@@ -26,8 +26,8 @@
 <text x="24" y="233" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">運用担当者の作業</text>
 <rect x="24" y="255" width="517" height="85" rx="9" fill="#102B46" stroke="#102B46" stroke-width="1.5"/>
 <text x="282.5" y="291.5" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">10–11　障害対応</text>
-<text x="282.5" y="317.5" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">異常に気づき、影響した処理を復旧する</text>
+<text x="282.5" y="317.5" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">障害が起きた処理を復旧する</text>
 <rect x="577" y="255" width="518" height="85" rx="9" fill="#102B46" stroke="#102B46" stroke-width="1.5"/>
 <text x="836.0" y="291.5" text-anchor="middle" font-size="21" fill="#FFFFFF" font-weight="700">12–13　更新・公開</text>
-<text x="836.0" y="317.5" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">資料やプログラムを安全に入れ替える</text>
+<text x="836.0" y="317.5" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">資料とコードを検証して更新する</text>
 </svg>

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="360" viewBox="0 0 1120 360" role="img">
 <title>影響を受ける処理の切り分け</title>
-<desc>障害箇所ごとに続けられる処理を整理する。</desc>
+<desc>担当者は障害箇所を確認し、影響を受ける処理だけを止めます。例えば台帳 B が停止しても A・C・D では予約を続けられます。</desc>
 <defs><style>text{font-family:'Noto Sans CJK JP','Hiragino Sans','Yu Gothic','Meiryo',sans-serif}</style>
 <marker id="arrow0" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#102B46"/></marker>
 <marker id="arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#086C66"/></marker>
@@ -15,7 +15,7 @@
 <rect x="355" y="50" width="349" height="59" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="3.2" stroke-dasharray="9 5"/>
 <text x="529.5" y="86.5" text-anchor="middle" font-size="19" fill="#102B46" font-weight="700">新しい許可の発行と更新</text>
 <rect x="744" y="50" width="352" height="59" rx="9" fill="#086C66" stroke="#086C66" stroke-width="1.5"/>
-<text x="920.0" y="86.5" text-anchor="middle" font-size="19" fill="#FFFFFF" font-weight="700">検証できる期限内の質問</text>
+<text x="920.0" y="86.5" text-anchor="middle" font-size="19" fill="#FFFFFF" font-weight="700">有効な許可での質問</text>
 <rect x="24" y="126" width="256" height="59" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="152.0" y="162.5" text-anchor="middle" font-size="20" fill="#102B46" font-weight="700">台帳 B</text>
 <path d="M280 156 L352 156" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="360" viewBox="0 0 1120 360" role="img">
-<title>直近の回答失敗率を測る</title>
-<desc>5 分間で 200 件中 6 件の失敗を検出し、失敗率 3% のため当番へ知らせる。</desc>
+<title>回答の失敗率と通知条件</title>
+<desc>直近 5 分間に 200 件中 6 件が未完了でした。失敗率が 3% で通知条件の 2% を超えたため、当番に通知されます。</desc>
 <defs><style>text{font-family:'Noto Sans CJK JP','Hiragino Sans','Yu Gothic','Meiryo',sans-serif}</style>
 <marker id="arrow0" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#102B46"/></marker>
 <marker id="arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#086C66"/></marker>

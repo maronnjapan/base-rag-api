@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="360" viewBox="0 0 1120 360" role="img">
 <title>SSE の障害調査例</title>
-<desc>HTTP 200 のあとに通信が失敗した事例を、同じリクエストIDで監査まで追跡する。</desc>
+<desc>担当者はリクエスト ID で HTTP 200 の後に配信が止まった時刻を調べ、操作 ID で予約額を確認します。</desc>
 <defs><style>text{font-family:'Noto Sans CJK JP','Hiragino Sans','Yu Gothic','Meiryo',sans-serif}</style>
 <marker id="arrow0" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#102B46"/></marker>
 <marker id="arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#086C66"/></marker>
@@ -46,5 +46,5 @@
 <path d="M770 276 L846 276" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
 <rect x="849" y="239" width="220" height="74" rx="9" fill="#086C66" stroke="#086C66" stroke-width="1.5"/>
 <text x="959.0" y="270.0" text-anchor="middle" font-size="20" fill="#FFFFFF" font-weight="700">利用実績と照合</text>
-<text x="959.0" y="296.0" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">自動再送はしない</text>
+<text x="959.0" y="296.0" text-anchor="middle" font-size="17" fill="#FFFFFF" font-weight="500">自動再送はない</text>
 </svg>

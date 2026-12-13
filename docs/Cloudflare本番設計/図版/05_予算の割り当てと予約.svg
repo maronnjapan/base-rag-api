@@ -1,17 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="360" viewBox="0 0 1120 360" role="img">
 <title>4 冊の台帳に予算を分ける</title>
-<desc>月の予算 300 USD を 75 USD ずつに分割。B の残高 0.030 USD から 0.025 USD を予約する。</desc>
+<desc>月の予算 300 USD を 4 冊に 75 USD ずつ分けます。台帳 B の残高 0.030 USD から 0.025 USD が予約され、0.005 USD が残ります。</desc>
 <defs><style>text{font-family:'Noto Sans CJK JP','Hiragino Sans','Yu Gothic','Meiryo',sans-serif}</style>
 <marker id="arrow0" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#102B46"/></marker>
 <marker id="arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#086C66"/></marker>
 </defs>
 <rect x="0" y="0" width="1120" height="360" rx="0" fill="#FFFFFF" stroke="none" stroke-width="1.5"/>
 <text x="24" y="36" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">全体の予算</text>
-<text x="352" y="36" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">同じ利用者は同じ台帳へ</text>
+<text x="352" y="36" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">利用者ごとに台帳を固定</text>
 <text x="736" y="36" text-anchor="start" font-size="18" fill="#086C66" font-weight="700">今回の予約　／　単位は USD</text>
 <rect x="24" y="82" width="245" height="100" rx="9" fill="#102B46" stroke="#102B46" stroke-width="1.5"/>
 <text x="146.5" y="126.0" text-anchor="middle" font-size="25" fill="#FFFFFF" font-weight="700">300 USD ／ 月</text>
-<text x="146.5" y="152.0" text-anchor="middle" font-size="18" fill="#FFFFFF" font-weight="500">4 冊に等分する</text>
+<text x="146.5" y="152.0" text-anchor="middle" font-size="18" fill="#FFFFFF" font-weight="500">4 冊に均等に配分</text>
 <path d="M269 132 L307 132 L307 93 L350 93" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
 <rect x="352" y="61" width="271" height="58" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="487.5" y="97.0" text-anchor="middle" font-size="21" fill="#102B46" font-weight="700">台帳 A　　75 USD</text>

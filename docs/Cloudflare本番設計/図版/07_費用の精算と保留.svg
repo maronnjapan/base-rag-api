@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="360" viewBox="0 0 1120 360" role="img">
 <title>予約した費用の精算</title>
-<desc>費用が確定したら差額を戻し、未着手なら取り消し、費用不明のときは予約を残す。</desc>
+<desc>実費が確定すると差額が戻り、未着手なら予約が取り消されます。使用量が分からなければ予約は保留されます。</desc>
 <defs><style>text{font-family:'Noto Sans CJK JP','Hiragino Sans','Yu Gothic','Meiryo',sans-serif}</style>
 <marker id="arrow0" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#102B46"/></marker>
 <marker id="arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#086C66"/></marker>
@@ -14,19 +14,19 @@
 <path d="M560 138 L560 162" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
 <rect x="24" y="164" width="332" height="86" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="190.0" y="201.0" text-anchor="middle" font-size="22" fill="#102B46" font-weight="700">実費は 0.016</text>
-<text x="190.0" y="227.0" text-anchor="middle" font-size="18" fill="#102B46" font-weight="500">差額の 0.009 を戻す</text>
+<text x="190.0" y="227.0" text-anchor="middle" font-size="18" fill="#102B46" font-weight="500">差額の 0.009 が戻る</text>
 <path d="M190 250 L190 275" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
 <rect x="24" y="277" width="332" height="62" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="190.0" y="315.0" text-anchor="middle" font-size="23" fill="#102B46" font-weight="700">残高　0.014</text>
 <rect x="394" y="164" width="332" height="86" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="560.0" y="201.0" text-anchor="middle" font-size="22" fill="#102B46" font-weight="700">開始前に中止</text>
-<text x="560.0" y="227.0" text-anchor="middle" font-size="18" fill="#102B46" font-weight="500">全額の 0.025 を戻す</text>
+<text x="560.0" y="227.0" text-anchor="middle" font-size="18" fill="#102B46" font-weight="500">全額の 0.025 が戻る</text>
 <path d="M560 250 L560 275" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
 <rect x="394" y="277" width="332" height="62" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="1.5"/>
 <text x="560.0" y="315.0" text-anchor="middle" font-size="23" fill="#102B46" font-weight="700">残高　0.030</text>
 <rect x="764" y="164" width="332" height="86" rx="9" fill="#FFFFFF" stroke="#102B46" stroke-width="3.2" stroke-dasharray="9 5"/>
 <text x="930.0" y="201.0" text-anchor="middle" font-size="22" fill="#102B46" font-weight="700">使用量は不明</text>
-<text x="930.0" y="227.0" text-anchor="middle" font-size="18" fill="#102B46" font-weight="500">予約を残す</text>
+<text x="930.0" y="227.0" text-anchor="middle" font-size="18" fill="#102B46" font-weight="500">予約は保留される</text>
 <path d="M930 250 L930 275" stroke="#102B46" stroke-width="2.4" stroke-linejoin="round" fill="none" marker-end="url(#arrow0)"/>
 <rect x="764" y="277" width="332" height="62" rx="9" fill="#086C66" stroke="#086C66" stroke-width="1.5"/>
 <text x="930.0" y="315.0" text-anchor="middle" font-size="23" fill="#FFFFFF" font-weight="700">残高　0.005</text>
