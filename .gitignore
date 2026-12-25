@@ -7,3 +7,14 @@ wrangler.jsonc
 .dev.vars.*
 data/
 repositories/
+
+# 文章の検査で作られるファイル
+__pycache__/
+.yomiyasu/
+
+# cf のビルド結果と手元の状態
+.cloudflare/
+
+# 本番の構成の設定と、シークレットの保管ファイル（scripts/production/setup.sh が作る）
+production.env
+.production/
