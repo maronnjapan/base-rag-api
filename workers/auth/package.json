@@ -1,0 +1,25 @@
+{
+  "name": "@base-rag-api/auth",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "cf dev",
+    "build": "cf build",
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "generate": "maronn-oidc generate hono --output ./src/oidc-provider --enable dpop,mtls,par --disable implicit-flow,hybrid-flow,form-post-response-mode,request-object,introspection --scope rag:query,rag:docs,rag:source,rag:tests --db sql --update"
+  },
+  "dependencies": {
+    "hono": "^5.0.5"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.2.3",
+    "@cloudflare/vitest-plugin": "^1.13.2",
+    "@cloudflare/workers-types": "5.20261203.1",
+    "@maronn-openid-connect/cli": "0.25.0",
+    "cf": "^1.4.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "5.1.2"
+  }
+}

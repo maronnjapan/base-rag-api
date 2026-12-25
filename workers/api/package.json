@@ -1,0 +1,24 @@
+{
+  "name": "@base-rag-api/api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "cf dev",
+    "build": "cf build",
+    "check": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "eventsource-parser": "^3.1.1"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.2.3",
+    "@cloudflare/workers-types": "5.20261203.1",
+    "@types/node": "^22.20.7",
+    "cf": "^1.4.0",
+    "hono": "^5.0.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "5.1.2"
+  }
+}

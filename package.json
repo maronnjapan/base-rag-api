@@ -8,7 +8,10 @@
     "index": "node --env-file-if-exists=.env app/scripts/index.ts",
     "upload": "node app/scripts/upload.ts",
     "check": "tsc --noEmit",
-    "test": "node --test app/test/*.test.ts"
+    "test": "node --test app/test/*.test.ts",
+    "check:workers": "pnpm --filter \"./workers/*\" run check",
+    "test:workers": "pnpm --filter \"./workers/*\" run test",
+    "build:workers": "pnpm --filter \"./workers/*\" run build"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.115",
