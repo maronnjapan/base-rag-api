@@ -1,0 +1,379 @@
+#!/usr/bin/env bash
+# shellcheck shell=bash
+#
+# Worker が使うリソースを作る手順です。D1、Queue、R2、Vectorize、AI Gateway、Turnstile を扱います。
+# どの手順も、先に今の状態を調べ、まだないものだけを作ります。
+# setup.sh が読み込みます。単体では実行しません。
+
+RESOURCE_ID=''       # ensure_named が見つけたか作ったリソースの ID です。--dry-run で作っていないときは空です
+RESOURCE_CREATED=0   # ensure_named が今回の実行で作ったときに 1 になります
+
+# ensure_named <種類の名前> <調べる関数> <リソースの名前> <作った結果から ID を読む式> <作る cf の引数>...
+#   同じ名前のリソースがあれば、それを使います。なければ作ります。
+ensure_named() {
+  local label="$1" lookup="$2" name="$3" id_expression="$4"
+  shift 4
+  RESOURCE_ID=''
+  RESOURCE_CREATED=0
+  if can_lookup; then RESOURCE_ID="$("$lookup" "$name")"; fi
+  if [[ -n "$RESOURCE_ID" ]]; then
+    kept "$label $name"
+    return 0
+  fi
+  if ! cf_try_change "$@"; then
+    # 同じ名前のものがすでにあるために、失敗したのかもしれません。もう一度調べて、あればそれを使います。
+    local create_error="$CF_ERR"
+    RESOURCE_ID="$("$lookup" "$name")"
+    if [[ -z "$RESOURCE_ID" ]]; then
+      CF_ERR="$create_error"
+      show_cf_failure "$@"
+      exit 1
+    fi
+    kept "$label $name"
+    return 0
+  fi
+  if [[ $DRY_RUN -eq 0 ]]; then
+    RESOURCE_ID="$(json_query "$CF_OUT" "$id_expression")"
+    if [[ -z "$RESOURCE_ID" ]]; then RESOURCE_ID="$("$lookup" "$name")"; fi
+    [[ -n "$RESOURCE_ID" ]] || die "作った $label $name の ID を読めませんでした。"
+  fi
+  RESOURCE_CREATED=1
+  changed "$label $name（作成）"
+}
+
+# remember_id <記録のキー>: RESOURCE_ID を、作業の記録に残します。あとの手順と運用で使います。
+remember_id() {
+  [[ -n "$RESOURCE_ID" ]] || return 0
+  local known
+  known="$(state_get "$1")"
+  if [[ "$known" != "$RESOURCE_ID" ]]; then state_set "$1" "$RESOURCE_ID"; fi
+}
+
+# ------------------------------------------------------------
+# d1: D1 データベースを作り、テーブルを作る
+# ------------------------------------------------------------
+
+# apply_migrations <データベースの名前> <ID> <移行ファイルのフォルダー>
+#   まだ適用していない移行ファイルだけを適用します。cf d1 migrations は、データベースを名前ではなく ID で指定します。
+apply_migrations() {
+  local name="$1" id="$2" dir="$3" pending=''
+  [[ -d "$dir" ]] || die "移行ファイルのフォルダーがありません: $dir"
+  if [[ -z "$id" ]]; then
+    note "--dry-run なので実行しません: cf d1 migrations apply <$name の ID> --dir $(quote_args "$dir")"
+    changed "D1 データベース $name のテーブル（移行ファイルを適用）"
+    return 0
+  fi
+  if can_lookup && cf_read d1 migrations list "$id" --dir "$dir"; then
+    # まだ適用していない移行ファイルの一覧が返ります。応答の形は確かめられていないので、配列を探します。
+    pending="$(json_query "$CF_OUT" '(Array.isArray(d) ? d : [d?.migrations, d?.unapplied, d?.pending, d?.result].find(Array.isArray))?.length')"
+  fi
+  if [[ "$pending" == 0 ]]; then
+    kept "D1 データベース $name のテーブル（移行ファイルは適用済み）"
+    return 0
+  fi
+  cf_change d1 migrations apply "$id" --dir "$dir"
+  changed "D1 データベース $name のテーブル（移行ファイルを適用）"
+}
+
+step_d1() {
+  ensure_named 'D1 データベース' lookup_d1_id "$AUTH_DB" 'd?.uuid ?? d?.id' d1 create --name "$AUTH_DB"
+  remember_id d1.auth
+  apply_migrations "$AUTH_DB" "$RESOURCE_ID" "$WORKERS_DIR/auth/migrations"
+
+  # 監査用のデータベースは、Audit Worker と Monitor Worker が共用します。テーブルは、Audit Worker の移行ファイルで作ります。
+  ensure_named 'D1 データベース' lookup_d1_id "$AUDIT_DB" 'd?.uuid ?? d?.id' d1 create --name "$AUDIT_DB"
+  remember_id d1.audit
+  apply_migrations "$AUDIT_DB" "$RESOURCE_ID" "$WORKERS_DIR/audit/migrations"
+}
+
+# ------------------------------------------------------------
+# queues: Queue を作る
+# ------------------------------------------------------------
+
+step_queues() {
+  # 監査記録を送る Queue、保存できなかった記録を受ける Queue、運用の指示を送る Queue です。
+  ensure_named 'Queue' lookup_queue_id "$AUDIT_QUEUE" 'd?.queue_id' queues create --queue-name "$AUDIT_QUEUE"
+  remember_id queue.audit
+  ensure_named 'Queue' lookup_queue_id "$AUDIT_DLQ" 'd?.queue_id' queues create --queue-name "$AUDIT_DLQ"
+  remember_id queue.auditDlq
+  ensure_named 'Queue' lookup_queue_id "$CONTROL_QUEUE" 'd?.queue_id' queues create --queue-name "$CONTROL_QUEUE"
+  remember_id queue.control
+}
+
+# ------------------------------------------------------------
+# r2: 監査記録を置くバケットと、保持と削除のルールを作る
+# ------------------------------------------------------------
+
+# 監査記録を消せない期間と、消すまでの期間です。
+# 消せない期間が終わってから削除されるように、削除までの期間を 35 日長くしています。
+AUDIT_RETAIN_DAYS=365
+AUDIT_DELETE_DAYS=400
+
+lookup_bucket() {
+  cf_must_read r2 buckets list --name-contains "$1" --per-page 1000
+  json_query "$CF_OUT" "rows.find(row => row.name === $(js_string "$1"))?.name"
+}
+
+# bucket_rule_plan <lock|lifecycle> <ルールの ID> <秒数>: 今の設定と比べた結果を BUCKET_PLAN に入れます。
+BUCKET_PLAN=''
+bucket_rule_plan() {
+  local kind="$1" current=''
+  local group=locks
+  [[ "$kind" == lifecycle ]] && group=lifecycle
+  if can_lookup && [[ -n "$RESOURCE_ID" ]]; then
+    cf_must_read r2 buckets "$group" get "$AUDIT_BUCKET"
+    current="$CF_OUT"
+  fi
+  BUCKET_PLAN="$(printf '%s' "$current" | node "$HELPERS_DIR/bucket-rules.mjs" "$kind" "$2" "$3")" || die 'バケットのルールを組み立てられませんでした。'
+}
+
+# ensure_bucket_rule <lock|lifecycle> <表示名> <ルールの ID> <日数>
+ensure_bucket_rule() {
+  local kind="$1" label="$2" rule_id="$3" days="$4"
+  local seconds=$((days * 86400)) group=locks
+  [[ "$kind" == lifecycle ]] && group=lifecycle
+
+  bucket_rule_plan "$kind" "$rule_id" "$seconds"
+  if json_true "$BUCKET_PLAN" 'd.changed === false'; then
+    kept "$label"
+    return 0
+  fi
+  local body
+  body="$(json_query "$BUCKET_PLAN" 'd.body')"
+  # ルールの一覧をまるごと置き換える操作なので、端末でない実行では --force が必要です。ほかのルールは、本文に入れて残します。
+  if cf_try_change r2 buckets "$group" replace "$AUDIT_BUCKET" --force --body "$body"; then
+    if [[ $DRY_RUN -eq 0 ]]; then
+      bucket_rule_plan "$kind" "$rule_id" "$seconds"
+      if ! json_true "$BUCKET_PLAN" 'd.changed === false'; then
+        attention "$label を送信しましたが、読み直した設定に反映されていません。ダッシュボードでバケット $AUDIT_BUCKET の設定を確かめてください。"
+        return 0
+      fi
+    fi
+    changed "$label"
+    return 0
+  fi
+
+  show_cf_failure r2 buckets "$group" replace "$AUDIT_BUCKET" --force --body "$body"
+  local operation
+  if [[ "$kind" == lock ]]; then
+    operation="3. Bucket lock rules の項目でルールを足し、すべてのオブジェクトを対象に、保持する期間を ${days} 日にします。"
+  else
+    operation="3. Object lifecycle rules の項目でルールを足し、すべてのオブジェクトを対象に、作成から ${days} 日たったら削除する設定にします。"
+  fi
+  manual_step "r2-$kind" later '' "$label を、ダッシュボードで設定する" \
+    "監査記録を置くバケット $AUDIT_BUCKET に、$label を設定します。" \
+    'スクリプトは cf コマンドで設定を送りましたが、Cloudflare が受け付けませんでした（上のエラー）。
+cf コマンドに渡す本文の形を、手元で確かめられていないためです。' \
+    'https://dash.cloudflare.com/?to=/:account/r2/overview' \
+    "1. 上のページで、バケット $AUDIT_BUCKET を開きます。
+2. Settings を開きます。
+$operation" \
+    'スクリプトからは確かめられません。設定を済ませたことを、スクリプトに伝えてください。'
+}
+
+step_r2() {
+  ensure_named 'R2 バケット' lookup_bucket "$AUDIT_BUCKET" 'd?.name' r2 buckets create --name "$AUDIT_BUCKET"
+  # バケットは、名前がそのまま ID です。--dry-run でまだ作っていないときは、ルールを「まだない」ものとして表示します。
+  ensure_bucket_rule lock "監査記録を ${AUDIT_RETAIN_DAYS} 日のあいだ消せなくするルール（Bucket Lock）" "$AUDIT_BUCKET-retain-${AUDIT_RETAIN_DAYS}d" "$AUDIT_RETAIN_DAYS"
+  ensure_bucket_rule lifecycle "監査記録を ${AUDIT_DELETE_DAYS} 日たったら消すルール（ライフサイクル）" "$AUDIT_BUCKET-delete-${AUDIT_DELETE_DAYS}d" "$AUDIT_DELETE_DAYS"
+}
+
+# ------------------------------------------------------------
+# vectorize: Vectorize のインデックスを作り、ベクトルを登録する
+# ------------------------------------------------------------
+
+# 1 回に送る行数です。cf は、渡したファイルを 1 回のリクエストで送ります。大きいファイルは、分けてから送ります。
+VECTOR_BATCH_LINES=1000
+
+# すべてのインデックスの NDJSON があるかどうかを返します。
+vector_files_exist() {
+  local file
+  while IFS= read -r file || [[ -n "$file" ]]; do
+    [[ -f "$file" ]] || return 1
+  done < <(json_query "$STACK_JSON" 'd.indexes.map(index => index.file).join("\n")')
+  return 0
+}
+
+# upload_vectors <インデックスの名前> <NDJSON のファイル> <今回作ったインデックスなら 1>
+upload_vectors() {
+  local index="$1" file="$2" created_now="$3" digest known count=0 batch
+  digest="$(openssl dgst -sha256 -r "$file" | cut -d' ' -f1)"
+  known="$(state_get "vectorize.$index.sha256")"
+  if [[ "$created_now" -eq 0 && "$digest" == "$known" ]]; then
+    kept "ベクトルの登録 $index（前回と同じファイルなので、送信しません）"
+    return 0
+  fi
+  if [[ $DRY_RUN -eq 1 ]]; then
+    note "--dry-run なので実行しません: cf vectorize vectors upsert $index --file <$file を ${VECTOR_BATCH_LINES} 行ごとに分けたファイル>"
+    changed "ベクトルの登録 $index"
+    return 0
+  fi
+  local -a batches=()
+  mapfile -t batches < <(node "$HELPERS_DIR/ndjson-batches.mjs" "$file" "$WORK_TMP/vectors-$index" "$VECTOR_BATCH_LINES")
+  [[ ${#batches[@]} -gt 0 ]] || die "登録するベクトルがありません: $file"
+  for batch in "${batches[@]}"; do
+    cf_change vectorize vectors upsert "$index" --file "$batch"
+    count=$((count + 1))
+  done
+  rm -rf "$WORK_TMP/vectors-$index"
+  state_set "vectorize.$index.sha256" "$digest"
+  if [[ $count -eq 1 ]]; then
+    changed "ベクトルの登録 $index（送信）"
+  else
+    changed "ベクトルの登録 $index（${count} 回に分けて送信）"
+  fi
+}
+
+step_vectorize() {
+  local existing='[]' count index name file found created_now
+  if can_lookup; then
+    cf_must_read vectorize list
+    existing="$(json_query "$CF_OUT" 'rows')"
+  fi
+  count="$(json_query "$STACK_JSON" 'd.indexes.length')"
+
+  for ((index = 0; index < count; index++)); do
+    json_assign "$STACK_JSON" name="d.indexes[$index].vectorize" file="d.indexes[$index].file"
+    found="$(json_query "$existing" "d.find(row => row.name === $(js_string "$name"))")"
+    created_now=0
+    if [[ -n "$found" ]]; then
+      if ! json_true "$found" "d.config?.dimensions === $VECTOR_DIMENSIONS && d.config?.metric === 'cosine'"; then
+        die "Vectorize のインデックス $name は、次元数か距離の計算方法が設定と違います。" \
+          "必要な設定: 次元数 ${VECTOR_DIMENSIONS}、計算方法 cosine。今の設定: $(json_query "$found" 'JSON.stringify(d.config ?? {})')" \
+          'インデックスの次元数と計算方法は、作ったあとでは変えられません。' \
+          'RAG_INDEX_GENERATION に新しい値（例: v2）を設定すると、名前の末尾にその値が付いた新しいインデックスを作ります。'
+      fi
+      kept "Vectorize のインデックス $name"
+    else
+      # メタデータのインデックスは作りません。API は、メタデータで絞り込む検索をしないためです。
+      cf_change vectorize create --name "$name" --index-config-dimensions "$VECTOR_DIMENSIONS" --index-config-metric cosine
+      changed "Vectorize のインデックス $name（作成）"
+      created_now=1
+    fi
+    if [[ -f "$file" ]]; then
+      upload_vectors "$name" "$file" "$created_now"
+    else
+      note "登録するデータがまだありません: $file"
+    fi
+  done
+
+  if vector_files_exist; then return 0; fi
+  manual_step vector-data later vector_files_exist 'API が検索する資料のデータを作る' \
+    'API が検索する資料を、Vectorize に登録します。
+登録するまでは、API は質問に合う資料を見つけられません。' \
+    '登録するデータ（data/ の NDJSON）は、収集元のファイルを分割し、Workers AI で埋め込みを計算して作ります。
+計算には、Workers AI を呼ぶための API トークンが必要で、料金もかかります。そのため、このスクリプトからは実行しません。' \
+    "データの作り方の説明: $REPO_ROOT/README.md の「セットアップからデプロイまで」
+API トークンを作るページ: https://dash.cloudflare.com/profile/api-tokens" \
+    "1. 収集元のファイルを置きます。同梱の設定（rag.config.ts）では、repositories/hono に置きます。
+2. $REPO_ROOT/.env に、WORKERS_AI_ACCOUNT_ID と WORKERS_AI_API_TOKEN を書きます。
+3. $REPO_ROOT で、次のコマンドを実行します。data/ にインデックスごとの NDJSON が書き出されます。
+     pnpm run index
+4. 次のコマンドで、この手順をもう一度実行します。
+     $SETUP_COMMAND --step vectorize" \
+    'スクリプトが data/ の NDJSON を Vectorize に送信し、送信したファイルのハッシュを記録します。'
+  if [[ "$MANUAL_RESULT" == done ]]; then
+    # 端末で待っているあいだにデータができたので、続けて登録します。
+    for ((index = 0; index < count; index++)); do
+      json_assign "$STACK_JSON" name="d.indexes[$index].vectorize" file="d.indexes[$index].file"
+      upload_vectors "$name" "$file" 0
+    done
+  fi
+}
+
+# ------------------------------------------------------------
+# ai-gateway: AI Gateway を作る
+# ------------------------------------------------------------
+
+lookup_gateway() {
+  cf_must_read ai-gateway gateways list --search "$1"
+  json_query "$CF_OUT" "rows.find(row => row.id === $(js_string "$1"))"
+}
+
+step_ai_gateway() {
+  local found='' body
+  if can_lookup; then found="$(lookup_gateway "$AI_GATEWAY")"; fi
+
+  if [[ -z "$found" ]]; then
+    # 認証を有効に、キャッシュを無効に、ログの保存を無効にします。レート制限は使いません（0 は無効を表します）。
+    body="$(node -e 'console.log(JSON.stringify({ id: process.argv[1], authentication: true, cache_ttl: 0, cache_invalidate_on_update: false, collect_logs: false, rate_limiting_interval: 0, rate_limiting_limit: 0, rate_limiting_technique: "fixed" }))' "$AI_GATEWAY")"
+    cf_change ai-gateway gateways create --body "$body"
+    changed "AI Gateway $AI_GATEWAY（作成。認証は有効、キャッシュとログの保存は無効）"
+  elif json_true "$found" 'd.authentication === true && d.collect_logs === false && !d.cache_ttl'; then
+    kept "AI Gateway $AI_GATEWAY（認証は有効、キャッシュとログの保存は無効）"
+  else
+    # 3 つの設定だけを直します。レート制限などのほかの設定は、今の値をそのまま送ります。
+    body="$(json_query "$found" '({ id: d.id, authentication: true, cache_ttl: 0, collect_logs: false, cache_invalidate_on_update: d.cache_invalidate_on_update ?? false, rate_limiting_interval: d.rate_limiting_interval ?? 0, rate_limiting_limit: d.rate_limiting_limit ?? 0, rate_limiting_technique: d.rate_limiting_technique ?? "fixed" })')"
+    cf_change ai-gateway gateways update "$AI_GATEWAY" --body "$body"
+    changed "AI Gateway $AI_GATEWAY（認証を有効、キャッシュとログの保存を無効に変更）"
+  fi
+
+  note 'API Worker は、Workers AI を、この AI Gateway を通して呼び出します。'
+  note '利用者ごとの利用額の上限（Policies）は、このスクリプトでは設定しません。使うときは、次のページで設定してください。'
+  note '  https://dash.cloudflare.com/?to=/:account/ai/ai-gateway'
+}
+
+# ------------------------------------------------------------
+# turnstile: ログイン画面の Turnstile ウィジェットを作る
+# ------------------------------------------------------------
+
+# ウィジェットのシークレットを、保管ファイルに入れます。応答にシークレットがなければ 0 以外を返します。
+save_turnstile_secret() {
+  local json="$1" status
+  json_true "$json" 'typeof d?.secret === "string" && d.secret !== ""' || return 1
+  # シークレットは、コマンドの引数に出さずに、標準入力で渡します。
+  status="$(json_query "$json" 'd.secret' | node "$HELPERS_DIR/store.mjs" secret-set "$SECRETS_FILE" TURNSTILE_SECRET)" || die 'Turnstile のシークレットを保管できませんでした。'
+  [[ "$status" == kept ]] || note 'Turnstile のシークレットを、シークレットの保管ファイルに入れました。'
+}
+
+step_turnstile() {
+  local name="$PREFIX-login" site_key found='' body
+  site_key="$(setting RAG_TURNSTILE_SITE_KEY)"
+
+  if can_lookup; then
+    if [[ -n "$site_key" ]]; then
+      if cf_read turnstile widgets get "$site_key"; then found="$CF_OUT"; fi
+      if [[ -z "$found" ]]; then
+        attention "RAG_TURNSTILE_SITE_KEY のウィジェットが見つかりません。同じ名前のウィジェットを探し、なければ作ります。"
+        site_key=''
+      fi
+    fi
+    if [[ -z "$found" ]]; then
+      cf_must_read turnstile widgets list --per-page 1000
+      site_key="$(json_query "$CF_OUT" "rows.find(row => row.name === $(js_string "$name"))?.sitekey")"
+      if [[ -n "$site_key" ]]; then
+        cf_must_read turnstile widgets get "$site_key"
+        found="$CF_OUT"
+      fi
+    fi
+  fi
+
+  if [[ -n "$found" ]]; then
+    if json_true "$found" "(d.domains ?? []).includes($(js_string "$AUTH_HOST"))"; then
+      kept "Turnstile ウィジェット $name"
+    else
+      # ログイン画面のホスト名が変わったので、ウィジェットが使えるホスト名に足します。
+      body="$(json_query "$found" "({ name: d.name, mode: d.mode, domains: [...(d.domains ?? []), $(js_string "$AUTH_HOST")] })")"
+      cf_change turnstile widgets update "$site_key" --body "$body"
+      changed "Turnstile ウィジェット $name（$AUTH_HOST を追加）"
+    fi
+    if [[ $DRY_RUN -eq 0 ]] && ! secret_has TURNSTILE_SECRET && ! save_turnstile_secret "$found"; then
+      attention "Turnstile のシークレットを取得できませんでした。ダッシュボードでウィジェット $name のシークレットを確かめ、環境変数 RAG_SECRET_TURNSTILE_SECRET に入れてから secrets の手順を実行してください。"
+    fi
+  else
+    # 管理モード（managed）は、必要なときだけ利用者に確認を求めます。配列を含むので、本文は JSON で渡します。
+    body="$(node -e 'console.log(JSON.stringify({ name: process.argv[1], domains: [process.argv[2]], mode: "managed" }))' "$name" "$AUTH_HOST")"
+    cf_change turnstile widgets create --body "$body"
+    if [[ $DRY_RUN -eq 0 ]]; then
+      site_key="$(json_query "$CF_OUT" 'd?.sitekey')"
+      [[ -n "$site_key" ]] || die '作った Turnstile ウィジェットのサイトキーを読めませんでした。'
+      save_turnstile_secret "$CF_OUT" || die '作った Turnstile ウィジェットのシークレットを読めませんでした。'
+    fi
+    changed "Turnstile ウィジェット $name（作成。ホスト名は $AUTH_HOST）"
+  fi
+
+  # サイトキーは公開してよい値です。Auth Worker の設定に渡すので、production.env に書きます。
+  if [[ -n "$site_key" && "$(setting RAG_TURNSTILE_SITE_KEY)" != "$site_key" ]]; then
+    save_setting RAG_TURNSTILE_SITE_KEY "$site_key"
+  fi
+}

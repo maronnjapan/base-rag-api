@@ -1,0 +1,443 @@
+#!/usr/bin/env -S node --disable-warning=ExperimentalWarning
+// テスト用の、偽の cf コマンドです。Cloudflare には接続しません。
+//
+// 構築スクリプトが呼ぶコマンドだけを受け付け、状態を FAKE_CF_STATE のファイル（JSON）に持ちます。
+// 受け取った引数は、1 回の呼び出しごとに FAKE_CF_LOG のファイルへ 1 行の JSON で書き足します。
+// テストは、この記録を読んで、呼ばれたコマンドと、引数にシークレットが出ていないことを確かめます。
+//
+// 出力の形は、本物の cf（1.4.0）に合わせています。一覧は配列、1 件の結果はオブジェクトで出力します。
+// `cf build` だけは、本物の cf（FAKE_CF_REAL）に渡します。ビルドは手元で完結し、Cloudflare に何も送らないためです。
+import { execFileSync, spawnSync } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+
+const argv = process.argv.slice(2)
+const stateFile = process.env.FAKE_CF_STATE
+if (!stateFile) fail('FAKE_CF_STATE がありません。')
+const stateDir = dirname(stateFile)
+
+function fail(message, code = 1) {
+  process.stderr.write(`${message}\n`)
+  process.exit(code)
+}
+
+const DEFAULT_STATE = {
+  signedIn: true,
+  accounts: [{ id: 'account-1', name: 'テスト用のアカウント' }],
+  workersPaid: true,
+  zones: [],
+  d1: [],
+  queues: [],
+  buckets: {},
+  vectorize: [],
+  gateways: [],
+  widgets: [],
+  rulesets: [],
+  workers: {},
+  certificates: [],
+  mtlsHostnames: [],
+  spendPolicies: [],
+  emailAddresses: [],
+  pushed: [],
+  // コマンドの先頭（例: "billing spend-policies create"）を書くと、そのコマンドが失敗します。
+  failures: [],
+}
+
+const state = { ...DEFAULT_STATE, ...(existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')) : {}) }
+const save = () => writeFileSync(stateFile, `${JSON.stringify(state, null, 2)}\n`)
+
+if (process.env.FAKE_CF_LOG) appendFileSync(process.env.FAKE_CF_LOG, `${JSON.stringify({ argv, cwd: process.cwd() })}\n`)
+
+/** 引数を、位置で指定したものと、名前で指定したものに分けます。 */
+function parse(args) {
+  const positional = []
+  const flags = {}
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index]
+    if (!arg.startsWith('--')) {
+      positional.push(arg)
+    } else if (BOOLEAN_FLAGS.has(arg)) {
+      flags[arg.slice(2)] = true
+    } else {
+      flags[arg.slice(2)] = args[index + 1]
+      index += 1
+    }
+  }
+  return { positional, flags }
+}
+const BOOLEAN_FLAGS = new Set(['--json', '--force', '--prebuilt', '--dry-run'])
+
+const out = value => {
+  if (value !== undefined && value !== null) console.log(JSON.stringify(value, null, 2))
+}
+const bodyOf = flags => JSON.parse(flags.body ?? '{}')
+const id = prefix => `${prefix}-${randomUUID().slice(0, 8)}`
+
+const command = argv.join(' ')
+for (const failure of state.failures) {
+  if (command.startsWith(failure)) fail(`偽の cf: ${failure} は失敗する設定です。`)
+}
+
+if (argv[0] === '--version') {
+  console.log('1.4.0')
+  process.exit(0)
+}
+
+if (argv[0] === 'build') {
+  const real = process.env.FAKE_CF_REAL
+  if (!real) fail('FAKE_CF_REAL がありません。')
+  const result = spawnSync(real, argv, { stdio: 'inherit' })
+  process.exit(result.status ?? 1)
+}
+
+if (argv[0] === 'auth' && argv[1] === 'whoami') {
+  out(state.signedIn ? { authenticated: true, tokenValid: true, accounts: state.accounts } : { authenticated: false })
+  process.exit(state.signedIn ? 0 : 1)
+}
+if (!state.signedIn) fail('Not authenticated. Run `cf auth login`.')
+
+const { positional, flags } = parse(argv)
+const path = positional.join(' ')
+
+/** ゾーンの指定（ID かドメイン）から、ゾーンを探します。 */
+function zoneOf() {
+  const zone = state.zones.find(candidate => candidate.id === flags.zone || candidate.name === flags.zone)
+  if (!zone) fail(`zone not found: ${flags.zone}`)
+  return zone
+}
+
+/** 偽の D1 を、本物の SQLite のファイルで持ちます。構築スクリプトの SQL を、実際のテーブルで確かめるためです。 */
+function databaseOf(databaseId) {
+  const found = state.d1.find(database => database.uuid === databaseId)
+  if (!found) fail(`database not found: ${databaseId}`)
+  return { found, db: new DatabaseSync(join(stateDir, `d1-${databaseId}.sqlite`)) }
+}
+
+/** テスト用の認証局で、CSR に署名します。本物の証明書でないと、構築スクリプトが公開鍵を読めないためです。 */
+function signCertificate(csr, days) {
+  const caKey = join(stateDir, 'fake-ca.key')
+  const caCert = join(stateDir, 'fake-ca.pem')
+  if (!existsSync(caKey)) {
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', caKey, '-out', caCert, '-days', '3650', '-subj', '/CN=fake-ca'], { stdio: 'ignore' })
+  }
+  const csrFile = join(stateDir, `csr-${randomUUID()}.pem`)
+  writeFileSync(csrFile, csr)
+  return execFileSync('openssl', ['x509', '-req', '-in', csrFile, '-CA', caCert, '-CAkey', caKey, '-CAcreateserial', '-days', String(days)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+}
+
+const workerNameOf = dir => `${process.env.RAG_STACK_PREFIX || 'rag'}-${basename(dir)}`
+
+switch (true) {
+  case path === 'accounts list':
+    out(state.accounts)
+    break
+  case path === 'accounts subscriptions get':
+    out(state.workersPaid ? [{ id: 'subscription-1', rate_plan: { id: 'workers_paid', public_name: 'Workers Paid' } }] : [])
+    break
+
+  case path === 'zones list':
+    out(state.zones.filter(zone => !flags.name || zone.name === flags.name))
+    break
+  case path === 'zones create': {
+    const zone = { id: id('zone'), name: flags.name, status: 'pending', name_servers: ['ada.ns.example', 'bob.ns.example'], plan: { name: 'Free Website' }, account: { id: flags['account-id'] } }
+    state.zones.push(zone)
+    save()
+    out(zone)
+    break
+  }
+
+  case path === 'd1 list':
+    out(state.d1.filter(database => !flags.name || database.name === flags.name).map(({ uuid, name }) => ({ uuid, name })))
+    break
+  case path === 'd1 create': {
+    if (state.d1.some(database => database.name === flags.name)) fail(`A database with the name ${flags.name} already exists.`)
+    const database = { uuid: randomUUID(), name: flags.name, applied: [] }
+    state.d1.push(database)
+    save()
+    out({ uuid: database.uuid, name: database.name })
+    break
+  }
+  case path.startsWith('d1 migrations list '): {
+    const { found } = databaseOf(positional[3])
+    out(readdirSync(flags.dir).filter(name => name.endsWith('.sql')).sort().filter(name => !found.applied.includes(name)).map(name => ({ name })))
+    break
+  }
+  case path.startsWith('d1 migrations apply '): {
+    const { found, db } = databaseOf(positional[3])
+    for (const name of readdirSync(flags.dir).filter(file => file.endsWith('.sql')).sort()) {
+      if (found.applied.includes(name)) continue
+      db.exec(readFileSync(join(flags.dir, name), 'utf8'))
+      found.applied.push(name)
+    }
+    save()
+    out(found.applied.map(name => ({ name, status: 'applied' })))
+    break
+  }
+  case path.startsWith('d1 query '): {
+    const { db } = databaseOf(positional[2])
+    // スクリプトは --body で、運用の資料の例は --sql で SQL を渡します。
+    const { sql, params = [] } = flags.sql === undefined ? bodyOf(flags) : { sql: String(flags.sql) }
+    // D1 の REST API と同じく、パラメーターは文字列だけを受け付けます。
+    if (!params.every(param => typeof param === 'string')) fail('params must be strings')
+    const statement = db.prepare(sql)
+    if (/^\s*(select|with)\b/i.test(sql)) {
+      out([{ results: statement.all(...params).map(row => ({ ...row })), success: true, meta: { changes: 0 } }])
+    } else {
+      const result = statement.run(...params)
+      out([{ results: [], success: true, meta: { changes: Number(result.changes) } }])
+    }
+    break
+  }
+
+  case path === 'queues list':
+    out(state.queues.filter(queue => !flags.name || queue.queue_name === flags.name))
+    break
+  case path === 'queues create': {
+    if (state.queues.some(queue => queue.queue_name === flags['queue-name'])) fail(`Queue name ${flags['queue-name']} is already taken.`)
+    const queue = { queue_id: id('queue'), queue_name: flags['queue-name'] }
+    state.queues.push(queue)
+    save()
+    out(queue)
+    break
+  }
+  case path.startsWith('queues messages push '): {
+    if (!state.queues.some(queue => queue.queue_id === positional[3])) fail(`queue not found: ${positional[3]}`)
+    state.pushed.push({ queue: positional[3], request: bodyOf(flags) })
+    save()
+    break
+  }
+
+  case path === 'r2 buckets list':
+    out({ buckets: Object.keys(state.buckets).filter(name => name.includes(flags['name-contains'] ?? '')).map(name => ({ name })) })
+    break
+  case path === 'r2 buckets create':
+    if (state.buckets[flags.name]) fail(`The bucket ${flags.name} already exists.`)
+    state.buckets[flags.name] = { locks: [], lifecycle: [] }
+    save()
+    out({ name: flags.name })
+    break
+  case /^r2 buckets (locks|lifecycle) get /.test(path): {
+    const bucket = state.buckets[positional[4]]
+    if (!bucket) fail(`bucket not found: ${positional[4]}`)
+    out({ rules: bucket[positional[2]] })
+    break
+  }
+  case /^r2 buckets (locks|lifecycle) replace /.test(path): {
+    const bucket = state.buckets[positional[4]]
+    if (!bucket) fail(`bucket not found: ${positional[4]}`)
+    bucket[positional[2]] = bodyOf(flags).rules
+    save()
+    break
+  }
+
+  case path === 'vectorize list':
+    out(state.vectorize.map(({ name, config }) => ({ name, config })))
+    break
+  case path === 'vectorize create': {
+    if (state.vectorize.some(index => index.name === flags.name)) fail(`index ${flags.name} already exists`)
+    const index = { name: flags.name, config: { dimensions: Number(flags['index-config-dimensions']), metric: flags['index-config-metric'] }, vectors: 0 }
+    state.vectorize.push(index)
+    save()
+    out({ name: index.name, config: index.config })
+    break
+  }
+  case path.startsWith('vectorize vectors upsert '): {
+    const index = state.vectorize.find(candidate => candidate.name === positional[3])
+    if (!index) fail(`index not found: ${positional[3]}`)
+    index.vectors += readFileSync(flags.file, 'utf8').split('\n').filter(Boolean).length
+    save()
+    out({ mutationId: id('mutation') })
+    break
+  }
+
+  case path === 'ai-gateway gateways list':
+    out(state.gateways.filter(gateway => !flags.search || gateway.id.includes(flags.search)))
+    break
+  case path === 'ai-gateway gateways create': {
+    const gateway = bodyOf(flags)
+    for (const field of ['id', 'cache_invalidate_on_update', 'cache_ttl', 'collect_logs', 'rate_limiting_interval', 'rate_limiting_limit']) {
+      if (gateway[field] === undefined) fail(`ai-gateway: ${field} is required`)
+    }
+    state.gateways.push(gateway)
+    save()
+    out(gateway)
+    break
+  }
+  case path.startsWith('ai-gateway gateways update '): {
+    const index = state.gateways.findIndex(gateway => gateway.id === positional[3])
+    if (index < 0) fail(`gateway not found: ${positional[3]}`)
+    state.gateways[index] = { ...state.gateways[index], ...bodyOf(flags) }
+    save()
+    out(state.gateways[index])
+    break
+  }
+
+  case path === 'turnstile widgets list':
+    out(state.widgets.map(({ secret: _secret, ...widget }) => widget))
+    break
+  case path.startsWith('turnstile widgets get '): {
+    const widget = state.widgets.find(candidate => candidate.sitekey === positional[3])
+    if (!widget) fail(`widget not found: ${positional[3]}`)
+    out(widget)
+    break
+  }
+  case path === 'turnstile widgets create': {
+    const widget = { sitekey: `0x4${id('site')}`, secret: `0x4${randomUUID()}`, ...bodyOf(flags) }
+    state.widgets.push(widget)
+    save()
+    out(widget)
+    break
+  }
+  case path.startsWith('turnstile widgets update '): {
+    const widget = state.widgets.find(candidate => candidate.sitekey === positional[3])
+    if (!widget) fail(`widget not found: ${positional[3]}`)
+    Object.assign(widget, bodyOf(flags))
+    save()
+    out(widget)
+    break
+  }
+
+  case path === 'email-routing addresses list':
+    out(state.emailAddresses.map(email => ({ email, verified: '2026-01-01T00:00:00Z' })))
+    break
+
+  case path.startsWith('rulesets entrypoint get '): {
+    const zone = zoneOf()
+    const ruleset = state.rulesets.find(candidate => candidate.zone === zone.id && candidate.phase === positional[3])
+    if (!ruleset) fail(`could not find entrypoint ruleset in the ${positional[3]} phase`)
+    out(ruleset)
+    break
+  }
+  case path === 'rulesets list': {
+    const zone = zoneOf()
+    out(state.rulesets.filter(ruleset => ruleset.zone === zone.id).map(({ rules: _rules, ...ruleset }) => ruleset))
+    break
+  }
+  case path === 'rulesets create': {
+    const zone = zoneOf()
+    const body = bodyOf(flags)
+    if (body.kind !== 'zone' || !body.phase || !body.name) fail('rulesets: kind, phase and name are required')
+    if (state.rulesets.some(ruleset => ruleset.zone === zone.id && ruleset.phase === body.phase)) fail('a ruleset for this phase already exists')
+    const ruleset = { id: id('ruleset'), zone: zone.id, name: body.name, kind: body.kind, phase: body.phase, rules: (body.rules ?? []).map(rule => ({ id: id('rule'), enabled: true, ...rule })) }
+    state.rulesets.push(ruleset)
+    save()
+    out(ruleset)
+    break
+  }
+  case path.startsWith('rulesets rules create '): {
+    const ruleset = state.rulesets.find(candidate => candidate.id === positional[3] && candidate.zone === zoneOf().id)
+    if (!ruleset) fail(`ruleset not found: ${positional[3]}`)
+    ruleset.rules.push({ id: id('rule'), enabled: true, ...bodyOf(flags) })
+    save()
+    out(ruleset)
+    break
+  }
+  case path.startsWith('rulesets rules update '): {
+    const ruleset = state.rulesets.find(candidate => candidate.id === flags['ruleset-id'] && candidate.zone === zoneOf().id)
+    const index = ruleset?.rules.findIndex(rule => rule.id === positional[3]) ?? -1
+    if (index < 0) fail(`rule not found: ${positional[3]}`)
+    ruleset.rules[index] = { id: positional[3], enabled: true, ...bodyOf(flags) }
+    save()
+    out(ruleset)
+    break
+  }
+
+  case path === 'deploy': {
+    if (!flags.prebuilt) fail('偽の cf は、deploy --prebuilt だけを受け付けます。')
+    const name = workerNameOf(process.cwd())
+    const worker = (state.workers[name] ??= { versions: [], secrets: [] })
+    let secretsDigest = ''
+    if (flags['secrets-file']) {
+      // シークレットの値は、状態に残しません。名前と、値のハッシュだけを残します。
+      const secrets = JSON.parse(readFileSync(flags['secrets-file'], 'utf8'))
+      worker.secrets = Object.keys(secrets).sort()
+      secretsDigest = createHash('sha256').update(JSON.stringify(secrets)).digest('hex')
+    }
+    worker.versions.unshift({ id: id('version'), message: flags.message ?? '', secretsDigest })
+    save()
+    console.log(`Deployed ${name}`)
+    break
+  }
+  case path === 'workers versions list': {
+    const worker = state.workers[flags.worker]
+    if (!worker) fail(`This Worker does not exist on your account: ${flags.worker}`)
+    out(worker.versions.slice(0, Number(flags['per-page'] ?? 25)).map(version => ({ id: version.id })))
+    break
+  }
+  case path === 'workers secrets list': {
+    const worker = state.workers[flags.worker]
+    if (!worker) fail(`This Worker does not exist on your account: ${flags.worker}`)
+    out(worker.secrets.map(name => ({ name, type: 'secret_text' })))
+    break
+  }
+
+  case path === 'ssl client-certificates create': {
+    zoneOf()
+    const body = bodyOf(flags)
+    if (typeof body.csr !== 'string' || !Number.isInteger(body.validity_days)) fail('client-certificates: csr and validity_days are required')
+    const certificate = { id: id('cert'), status: 'active', certificate: signCertificate(body.csr, body.validity_days), expires_on: new Date(Date.now() + body.validity_days * 86400000).toISOString() }
+    state.certificates.push(certificate)
+    save()
+    out(certificate)
+    break
+  }
+  case path.startsWith('ssl client-certificates get '): {
+    zoneOf()
+    const certificate = state.certificates.find(candidate => candidate.id === positional[3])
+    if (!certificate) fail(`certificate not found: ${positional[3]}`)
+    out(certificate)
+    break
+  }
+  case path === 'ssl certificate-authorities hostname-associations get':
+    zoneOf()
+    out({ hostnames: state.mtlsHostnames })
+    break
+  case path === 'ssl certificate-authorities hostname-associations update':
+    zoneOf()
+    state.mtlsHostnames = bodyOf(flags).hostnames
+    save()
+    out({ hostnames: state.mtlsHostnames })
+    break
+
+  case path === 'billing spend-policies list':
+    out(state.spendPolicies)
+    break
+  case path === 'billing spend-policies create': {
+    const policy = {
+      id: id('policy'),
+      version: 1,
+      name: flags.name,
+      product_id: flags['product-id'],
+      enabled: flags.enabled === 'true',
+      threshold_cents: Number(flags['threshold-cents']),
+      action: flags.action,
+      notification_email: flags['notification-email'],
+    }
+    state.spendPolicies.push(policy)
+    save()
+    out(policy)
+    break
+  }
+  case path.startsWith('billing spend-policies update '): {
+    const policy = state.spendPolicies.find(candidate => candidate.id === positional[3])
+    if (!policy) fail(`policy not found: ${positional[3]}`)
+    if (String(policy.version) !== String(flags['if-match'])) fail('precondition failed: version mismatch')
+    Object.assign(policy, {
+      version: policy.version + 1,
+      name: flags.name,
+      product_id: flags['product-id'],
+      enabled: flags.enabled === 'true',
+      threshold_cents: Number(flags['threshold-cents']),
+      action: flags.action,
+      notification_email: flags['notification-email'],
+    })
+    save()
+    out(policy)
+    break
+  }
+
+  default:
+    fail(`偽の cf が知らないコマンドです: cf ${command}`, 64)
+}

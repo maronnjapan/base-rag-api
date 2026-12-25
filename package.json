@@ -11,7 +11,8 @@
     "test": "node --test app/test/*.test.ts",
     "check:workers": "pnpm --filter \"./workers/*\" run check",
     "test:workers": "pnpm --filter \"./workers/*\" run test",
-    "build:workers": "pnpm --filter \"./workers/*\" run build"
+    "build:workers": "pnpm --filter \"./workers/*\" run build",
+    "test:production": "node --disable-warning=ExperimentalWarning --test scripts/production/test/*.test.mjs"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.115",

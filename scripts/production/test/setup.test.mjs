@@ -1,0 +1,423 @@
+// 構築スクリプト（setup.sh、control.sh、rotate-signing-key.sh）を、最初から最後まで実行するテストです。
+//
+// Cloudflare には接続しません。cf の代わりに fake-cf.mjs、curl の代わりに fake-curl.mjs を使います。
+// 設定ファイル、シークレットの保管ファイル、作業の記録は、テストごとの一時フォルダーに作ります。
+// `cf build` だけは本物を実行するので、workers/*/.cloudflare/ のビルドの結果が書き換わります。
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+const scripts = fileURLToPath(new URL('../', import.meta.url))
+const root = fileURLToPath(new URL('../../../', import.meta.url))
+const testDir = fileURLToPath(new URL('./', import.meta.url))
+const realCf = join(root, 'workers/auth/node_modules/.bin/cf')
+
+const PASSWORD = 'correct horse battery staple'
+const ZONE = { id: 'zone-1', name: 'example.test', status: 'active', plan: { name: 'Free Website' }, name_servers: ['ada.ns.example', 'bob.ns.example'], account: { id: 'account-1' } }
+
+/** テストごとの環境を作ります。state は偽の cf の最初の状態、settings は production.env に書く行です。 */
+function environment({ state = {}, settings = ["RAG_ZONE='example.test'"], data = true } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'rag-production-flow-'))
+  const files = {
+    dir,
+    envFile: join(dir, 'production.env'),
+    stateDir: join(dir, '.production'),
+    cfState: join(dir, 'cf-state.json'),
+    cfLog: join(dir, 'cf-log.ndjson'),
+    dataDir: join(dir, 'data'),
+  }
+  mkdirSync(files.dataDir)
+  writeFileSync(files.cfState, JSON.stringify({ zones: [ZONE], ...state }))
+  if (settings) writeFileSync(files.envFile, `${settings.join('\n')}\n`)
+  if (data) {
+    for (const name of ['docs', 'source', 'tests']) {
+      const lines = [0, 1, 2].map(index => JSON.stringify({ id: `${name}-${index}`, values: Array.from({ length: 1024 }, (_, position) => ((index + position) % 7) / 10), metadata: { path: `${name}/${index}.md` } }))
+      writeFileSync(join(files.dataDir, `${name}.ndjson`), `${lines.join('\n')}\n`)
+    }
+  }
+  // 実行する人の環境変数が、テストの結果を変えないようにします。
+  const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(RAG_|CLOUDFLARE_|CF_|FAKE_)/.test(name)))
+  files.env = {
+    ...inherited,
+    RAG_PRODUCTION_ENV_FILE: files.envFile,
+    RAG_PRODUCTION_STATE_DIR: files.stateDir,
+    RAG_PRODUCTION_DATA_DIR: files.dataDir,
+    CF_BIN: join(testDir, 'fake-cf.mjs'),
+    CURL_BIN: join(testDir, 'fake-curl.mjs'),
+    FAKE_CF_STATE: files.cfState,
+    FAKE_CF_LOG: files.cfLog,
+    FAKE_CF_REAL: realCf,
+    USER: 'tester',
+  }
+  return files
+}
+
+/** スクリプトを、端末でない状態で実行します。 */
+function run(files, script, args, extraEnv = {}) {
+  const result = spawnSync('bash', [join(scripts, script), ...args], { env: { ...files.env, ...extraEnv }, encoding: 'utf8', input: '', maxBuffer: 64 * 1024 * 1024 })
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr, output: `${result.stdout}\n${result.stderr}` }
+}
+
+const cfState = files => JSON.parse(readFileSync(files.cfState, 'utf8'))
+const readLog = files => (existsSync(files.cfLog) ? readFileSync(files.cfLog, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)) : [])
+const clearLog = files => writeFileSync(files.cfLog, '')
+const commandsOf = files => readLog(files).map(entry => entry.argv.join(' '))
+
+/** Cloudflare の設定を変えないコマンドです。 */
+const READ_ONLY =
+  /^(--version|auth whoami|build|accounts |zones list|d1 list|d1 migrations list|d1 query|queues list|r2 buckets list|r2 buckets (locks|lifecycle) get|vectorize list|ai-gateway gateways list|turnstile widgets (list|get)|email-routing addresses list|rulesets (entrypoint get|list)|workers (versions|secrets) list|ssl client-certificates get|ssl certificate-authorities hostname-associations get|billing spend-policies list)/
+
+/** 記録の中で、設定を変えたコマンドだけを返します。d1 query は、SELECT でないものを数えます。 */
+function changingCommands(files) {
+  return readLog(files)
+    .filter(entry => {
+      const command = entry.argv.join(' ')
+      if (command.startsWith('d1 query')) return !/^\s*SELECT/i.test(JSON.parse(entry.argv[entry.argv.indexOf('--body') + 1]).sql)
+      return !READ_ONLY.test(command)
+    })
+    .map(entry => entry.argv.join(' '))
+}
+
+/** シークレットの値が、文字列の中に出ていないことを確かめます。 */
+function assertNoSecrets(files, texts) {
+  const secrets = JSON.parse(readFileSync(join(files.stateDir, 'secrets.json'), 'utf8'))
+  const needles = { PASSWORD, ...secrets }
+  for (const key of JSON.parse(secrets.OIDC_SIGNING_JWKS).keys) needles[`署名鍵 ${key.kid} の d`] = key.d
+  delete needles.OIDC_SIGNING_JWKS
+  for (const [name, value] of Object.entries(needles)) {
+    if (value === 'disabled') continue
+    for (const [where, text] of Object.entries(texts)) assert.ok(!text.includes(value), `${name} の値が ${where} に出ています`)
+  }
+}
+
+const publicKids = files => JSON.parse(/^RAG_AUTH_JWKS='(.*)'$/m.exec(readFileSync(files.envFile, 'utf8'))[1]).keys.map(key => key.kid)
+
+test('--list と --help は、設定がなくても表示できる', () => {
+  const files = environment({ settings: null })
+  const list = run(files, 'setup.sh', ['--list'])
+  assert.equal(list.status, 0)
+  for (const id of ['prereq', 'settings', 'signin', 'plan', 'zone', 'd1', 'queues', 'r2', 'vectorize', 'ai-gateway', 'turnstile', 'secrets', 'alert-email', 'register', 'waf', 'rate-limit', 'deploy', 'mtls', 'spend', 'verify', 'summary']) {
+    assert.match(list.stdout, new RegExp(`\\b${id}\\b`))
+  }
+  for (const script of ['setup.sh', 'control.sh', 'rotate-signing-key.sh']) {
+    const help = run(files, script, ['--help'])
+    assert.equal(help.status, 0, script)
+    assert.match(help.stdout, /使い方/)
+  }
+  assert.deepEqual(readLog(files), [])
+})
+
+test('--dry-run は、サインインしていなくても全部の予定を表示し、何も作らない', () => {
+  const files = environment({ state: { signedIn: false }, settings: null })
+  const result = run(files, 'setup.sh', ['--dry-run'])
+  // 手作業（Workers Paid の契約など）が残るので、終了コードは 3 です。
+  assert.equal(result.status, 3, result.output)
+  assert.match(result.stdout, /--dry-run なので実行しません: cf d1 create --name rag-auth/)
+  assert.match(result.stdout, /予定: Worker rag-monitor（デプロイ）/)
+  assert.match(result.stdout, /手作業が必要です: Workers Paid を契約する/)
+  assert.ok(!existsSync(files.envFile))
+  assert.ok(!existsSync(files.stateDir))
+  assert.deepEqual(changingCommands(files), [])
+})
+
+test('端末でない実行で必要な設定がないと、設定のしかたを表示して終了コード 2 で止まる', () => {
+  const files = environment({ settings: null })
+  const result = run(files, 'setup.sh', ['--yes'])
+  assert.equal(result.status, 2)
+  assert.match(result.stderr, /必要な設定がありません: RAG_ZONE/)
+  assert.match(result.stderr, /--from settings/)
+  assert.deepEqual(changingCommands(files), [])
+})
+
+test('サインインしていないと、サインインのしかたを案内して終了コード 3 で止まる', () => {
+  const files = environment({ state: { signedIn: false } })
+  const result = run(files, 'setup.sh', ['--yes'])
+  assert.equal(result.status, 3)
+  assert.match(result.output, /Cloudflare にサインインする/)
+  assert.match(result.output, /--from signin/)
+})
+
+test('Workers Paid とゾーンは、済むまで先へ進まない', () => {
+  const noPlan = environment({ state: { workersPaid: false } })
+  const first = run(noPlan, 'setup.sh', ['--yes'])
+  assert.equal(first.status, 3)
+  assert.match(first.output, /--done workers-paid --from plan/)
+  assert.deepEqual(changingCommands(noPlan), [])
+
+  const pendingZone = environment({ state: { zones: [{ ...ZONE, status: 'pending' }] } })
+  const second = run(pendingZone, 'setup.sh', ['--yes'])
+  assert.equal(second.status, 3)
+  assert.match(second.output, /ada\.ns\.example/)
+  assert.match(second.output, /--from zone/)
+  assert.deepEqual(changingCommands(pendingZone), [])
+})
+
+test('ほかのカスタムルールと合わせて上限を超えるときは、ルールを作らずに止まる', () => {
+  const others = [1, 2].map(index => ({ id: `other-${index}`, description: `ほかのルール ${index}`, expression: `(ip.src eq 192.0.2.${index})`, action: 'block', enabled: true }))
+  const files = environment({ state: { rulesets: [{ id: 'ruleset-1', zone: 'zone-1', name: 'default', kind: 'zone', phase: 'http_request_firewall_custom', rules: others }] } })
+  const result = run(files, 'setup.sh', ['--yes', '--step', 'waf'])
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /この構成のルールを足すと 6 件になります/)
+  assert.match(result.stderr, /--from waf/)
+  assert.equal(cfState(files).rulesets[0].rules.length, 2)
+})
+
+test('構築、やり直し、鍵の入れ替え、運用の指示', async t => {
+  const files = environment({
+    settings: ["RAG_ZONE='example.test'", "RAG_FIRST_USER_ID='admin'", "RAG_FIRST_USER_EMAIL='admin@example.test'", "RAG_APP_REDIRECT_URIS='https://app.example.test/callback'", "RAG_SPEND_ALERT_EMAIL='billing@example.test'"],
+  })
+  const texts = {}
+
+  await t.test('1 回の実行で、リソース、登録、ルール、Worker、証明書がそろう', () => {
+    const result = run(files, 'setup.sh', ['--yes'], { RAG_FIRST_USER_PASSWORD: PASSWORD })
+    // スクリプトから確かめられない手作業（Budget alert）だけが残ります。
+    assert.equal(result.status, 3, result.output)
+    assert.match(result.stdout, /残っている作業\n {2}- アカウント全体の利用額の通知（Budget alert）を作る（budget-alert）\n {2}上の案内/)
+    texts.firstRun = result.output
+
+    const state = cfState(files)
+    assert.deepEqual(state.d1.map(database => database.name), ['rag-auth', 'rag-audit'])
+    assert.ok(state.d1.every(database => database.applied.length > 0))
+    assert.deepEqual(state.queues.map(queue => queue.queue_name), ['rag-audit', 'rag-audit-dlq', 'rag-control'])
+    assert.deepEqual(Object.keys(state.buckets), ['rag-audit'])
+    assert.equal(state.buckets['rag-audit'].locks[0].condition.maxAgeSeconds, 365 * 86400)
+    assert.equal(state.buckets['rag-audit'].lifecycle[0].deleteObjectsTransition.condition.maxAge, 400 * 86400)
+    assert.deepEqual(state.vectorize.map(index => [index.name, index.config.dimensions, index.config.metric, index.vectors]), [
+      ['oss-docs', 1024, 'cosine', 3],
+      ['oss-source', 1024, 'cosine', 3],
+      ['oss-tests', 1024, 'cosine', 3],
+    ])
+    assert.deepEqual(state.gateways.map(gateway => [gateway.id, gateway.authentication, gateway.collect_logs, gateway.cache_ttl]), [['rag-gateway', true, false, 0]])
+    assert.deepEqual(state.widgets.map(widget => widget.domains), [['auth.example.test']])
+
+    const custom = state.rulesets.find(ruleset => ruleset.phase === 'http_request_firewall_custom')
+    const rateLimit = state.rulesets.find(ruleset => ruleset.phase === 'http_ratelimit')
+    assert.equal(custom.rules.length, 4)
+    assert.equal(rateLimit.rules.length, 1)
+    assert.equal(rateLimit.rules[0].ratelimit.requests_per_period, 50)
+
+    assert.deepEqual(state.workers['rag-auth'].secrets, ['DPOP_NONCE_SECRET', 'OIDC_SIGNING_JWKS', 'PSEUDONYM_KEY', 'TURNSTILE_SECRET'])
+    assert.deepEqual(state.workers['rag-api'].secrets, ['PSEUDONYM_KEY'])
+    assert.deepEqual(state.workers['rag-monitor'].secrets, ['ALERT_WEBHOOK_URL', 'PROBE_CLIENT_SECRET'])
+    assert.deepEqual(state.workers['rag-state'].secrets, [])
+    assert.ok(Object.values(state.workers).every(worker => worker.versions.length === 1))
+    assert.equal(state.certificates.length, 1)
+    assert.deepEqual(state.mtlsHostnames, ['auth-mtls.example.test', 'api-mtls.example.test'])
+    assert.deepEqual(state.spendPolicies.map(policy => [policy.product_id, policy.action, policy.threshold_cents, policy.notification_email, policy.enabled]), [
+      ['workers', 'notification', 1000, 'billing@example.test', true],
+      ['durable_objects', 'notification', 1000, 'billing@example.test', true],
+    ])
+  })
+
+  await t.test('呼ばれる Worker を先に、呼ぶ Worker をあとにデプロイする', () => {
+    const deployed = readLog(files).filter(entry => entry.argv[0] === 'deploy').map(entry => entry.cwd.split('/').at(-1))
+    assert.deepEqual(deployed, ['state', 'audit', 'auth', 'api', 'monitor'])
+    // WAF のルールと登録は、Worker を公開する前に済ませます。
+    const commands = commandsOf(files)
+    const firstDeploy = commands.findIndex(command => command.startsWith('deploy'))
+    assert.ok(commands.findIndex(command => command.startsWith('rulesets create')) < firstDeploy)
+    assert.ok(commands.findIndex(command => command.startsWith('d1 query')) < firstDeploy)
+    // mTLS のホスト名は、ホスト名ができたあと（デプロイのあと）に設定します。
+    assert.ok(commands.findIndex(command => command.startsWith('ssl certificate-authorities hostname-associations update')) > firstDeploy)
+  })
+
+  await t.test('認可サーバーのデータベースに、クライアントと利用者が登録される', () => {
+    const database = cfState(files).d1.find(candidate => candidate.name === 'rag-auth')
+    const db = new DatabaseSync(join(files.dir, `d1-${database.uuid}.sqlite`))
+    assert.deepEqual(db.prepare('SELECT id FROM clients ORDER BY id').all().map(row => row.id), ['rag-admin', 'rag-app', 'rag-monitor'])
+    assert.deepEqual(db.prepare('SELECT client_id, client_auth_type FROM client_auths ORDER BY client_id').all().map(row => `${row.client_id}:${row.client_auth_type}`), ['rag-admin:self_signed_tls_client_auth', 'rag-monitor:client_secret_basic'])
+    assert.deepEqual(db.prepare("SELECT value FROM client_redirect_uris WHERE client_id = 'rag-app'").all().map(row => row.value), ['https://app.example.test/callback'])
+    const user = db.prepare("SELECT id, email, password_hash FROM users WHERE id = 'admin'").get()
+    assert.equal(user.email, 'admin@example.test')
+    // 保存されるのは、パスワードとシークレットのハッシュだけです。
+    assert.ok(user.password_hash.length > 20 && !user.password_hash.includes(PASSWORD))
+    const secrets = JSON.parse(readFileSync(join(files.stateDir, 'secrets.json'), 'utf8'))
+    for (const row of db.prepare('SELECT secret FROM client_secrets').all()) assert.ok(!row.secret.includes(secrets.PROBE_CLIENT_SECRET))
+    db.close()
+  })
+
+  await t.test('シークレットは、画面、cf の引数、設定ファイル、作業の記録に出ない', () => {
+    assertNoSecrets(files, {
+      画面: texts.firstRun,
+      'cf の引数': readFileSync(files.cfLog, 'utf8'),
+      'production.env': readFileSync(files.envFile, 'utf8'),
+      作業の記録: readFileSync(join(files.stateDir, 'state.json'), 'utf8'),
+      '偽の cf の状態': readFileSync(files.cfState, 'utf8').replace(/"secret": "[^"]*"/g, ''),
+    })
+    // 保管ファイルと秘密鍵は、所有者だけが読めます。一時ファイルは残しません。
+    assert.equal(statSync(files.stateDir).mode & 0o777, 0o700)
+    for (const name of ['secrets.json', 'state.json', 'admin-client.key', 'admin-client.pem']) assert.equal(statSync(join(files.stateDir, name)).mode & 0o777, 0o600, name)
+    assert.ok(!existsSync(join(files.stateDir, 'tmp')))
+    // デプロイに渡したシークレットのファイルも、消してあります。
+    for (const entry of readLog(files).filter(candidate => candidate.argv[0] === 'deploy' && candidate.argv.includes('--secrets-file'))) {
+      assert.ok(!existsSync(entry.argv[entry.argv.indexOf('--secrets-file') + 1]))
+    }
+  })
+
+  await t.test('もう一度実行しても、何も作り直さない', () => {
+    clearLog(files)
+    const result = run(files, 'setup.sh', ['--yes', '--done', 'budget-alert'])
+    assert.equal(result.status, 0, result.output)
+    assert.deepEqual(changingCommands(files), [])
+    assert.match(result.stdout, /構築は済みました。/)
+    assert.ok(Object.values(cfState(files).workers).every(worker => worker.versions.length === 1))
+  })
+
+  await t.test('構築のあとの --dry-run は、変更の予定がないことを示す', () => {
+    clearLog(files)
+    const before = readFileSync(join(files.stateDir, 'state.json'), 'utf8')
+    const result = run(files, 'setup.sh', ['--dry-run'])
+    assert.equal(result.status, 0, result.output)
+    assert.deepEqual(changingCommands(files), [])
+    assert.ok(!result.stdout.includes('行う予定のこと'))
+    assert.equal(readFileSync(join(files.stateDir, 'state.json'), 'utf8'), before)
+  })
+
+  await t.test('WAF が効いていないと、verify が終了コード 3 で知らせる', () => {
+    const result = run(files, 'setup.sh', ['--step', 'verify'], { FAKE_CURL_MODE: 'no-waf' })
+    assert.equal(result.status, 3)
+    assert.match(result.stdout, /確認できません: API の \/rag のほかのパスを、WAF が拒否する（期待した状態コードは 403、実際は 404）/)
+    const down = run(files, 'setup.sh', ['--step', 'verify'], { FAKE_CURL_MODE: 'down', RAG_VERIFY_WAIT_SECONDS: '0' })
+    assert.equal(down.status, 3)
+    assert.match(down.stdout, /auth\.example\.test に接続できません/)
+  })
+
+  await t.test('式が変わったルールだけを書き換える', () => {
+    const state = cfState(files)
+    state.rulesets.find(ruleset => ruleset.phase === 'http_request_firewall_custom').rules[0].expression = '(http.host eq "old.example.test")'
+    writeFileSync(files.cfState, JSON.stringify(state))
+    clearLog(files)
+    const result = run(files, 'setup.sh', ['--yes', '--step', 'waf'])
+    assert.equal(result.status, 0, result.output)
+    assert.deepEqual(changingCommands(files).map(command => command.split(' ').slice(0, 3).join(' ')), ['rulesets rules update'])
+    assert.match(cfState(files).rulesets.find(ruleset => ruleset.phase === 'http_request_firewall_custom').rules[0].expression, /api\.example\.test/)
+  })
+
+  await t.test('署名鍵を、add、promote、retire の順に入れ替える', () => {
+    const before = publicKids(files)
+    const deploys = name => cfState(files).workers[name].versions.length
+
+    assert.equal(run(files, 'rotate-signing-key.sh', ['promote']).status, 1)
+
+    const add = run(files, 'rotate-signing-key.sh', ['add'])
+    assert.equal(add.status, 0, add.output)
+    const afterAdd = publicKids(files)
+    // 新しい公開鍵が、認可サーバーと API の両方に配られます。署名に使う鍵は、先頭のままです。
+    assert.equal(afterAdd.length, 4)
+    assert.deepEqual(afterAdd.slice(0, 2), before)
+    assert.deepEqual([deploys('rag-auth'), deploys('rag-api'), deploys('rag-state')], [2, 2, 1])
+
+    const promote = run(files, 'rotate-signing-key.sh', ['promote'])
+    assert.equal(promote.status, 0, promote.output)
+    assert.deepEqual(publicKids(files), [...afterAdd.slice(2), ...before])
+    assert.deepEqual([deploys('rag-auth'), deploys('rag-api')], [3, 3])
+
+    // 前の鍵で署名したトークンの期限が切れるまで、前の鍵を外せません。
+    const early = run(files, 'rotate-signing-key.sh', ['retire'])
+    assert.equal(early.status, 1)
+    assert.match(early.stderr, /あと \d+ 分待ってから/)
+    assert.equal(publicKids(files).length, 4)
+
+    const retire = run(files, 'rotate-signing-key.sh', ['retire', '--force'])
+    assert.equal(retire.status, 0, retire.output)
+    assert.deepEqual(publicKids(files), afterAdd.slice(2))
+    assert.deepEqual([deploys('rag-auth'), deploys('rag-api')], [4, 4])
+    assert.equal(run(files, 'setup.sh', ['--step', 'verify']).status, 0)
+
+    texts.rotation = [add, promote, early, retire].map(result => result.output).join('\n')
+    assertNoSecrets(files, { 鍵の入れ替えの画面: texts.rotation, 'cf の引数': readFileSync(files.cfLog, 'utf8') })
+    // 書き換える前の保管ファイルの控えも、所有者だけが読めます。
+    const backups = readdirSync(files.stateDir).filter(name => name.startsWith('secrets.json.before-'))
+    assert.equal(backups.length, 3)
+    for (const name of backups) assert.equal(statSync(join(files.stateDir, name)).mode & 0o777, 0o600)
+  })
+
+  await t.test('クライアント証明書を発行し直すと、登録が新しい証明書に切り替わる', () => {
+    const before = readFileSync(join(files.stateDir, 'admin-client.pem'), 'utf8')
+    const result = run(files, 'setup.sh', ['--yes', '--step', 'mtls'], { RAG_RENEW_CLIENT_CERTIFICATE: '1' })
+    assert.equal(result.status, 0, result.output)
+    assert.notEqual(readFileSync(join(files.stateDir, 'admin-client.pem'), 'utf8'), before)
+    assert.equal(cfState(files).certificates.length, 2)
+    assert.match(result.stdout, /クライアント rag-admin（登録の内容を更新）/)
+    assert.match(result.stdout, /ssl client-certificates delete cert-\w+ --zone example\.test/)
+    assert.equal(readdirSync(files.stateDir).filter(name => /^admin-client\.(key|pem)\.\d{8}T\d{6}Z$/.test(name)).length, 2)
+  })
+
+  await t.test('control.sh は、確かめた指示だけを管理用の Queue に送る', () => {
+    const queue = cfState(files).queues.find(candidate => candidate.queue_name === 'rag-control').queue_id
+    const pushed = () => cfState(files).pushed
+
+    const dryRun = run(files, 'control.sh', ['stop', '--scope', 'intake', '--reason', '調査のため', '--dry-run'])
+    assert.equal(dryRun.status, 0, dryRun.output)
+    assert.match(dryRun.stdout, /--dry-run なので実行しません: cf queues messages push/)
+    assert.deepEqual(pushed(), [])
+
+    // 端末でない実行では、--yes がなければ送りません。
+    assert.equal(run(files, 'control.sh', ['resume', '--scope', 'intake']).status, 1)
+    assert.deepEqual(pushed(), [])
+
+    const stop = run(files, 'control.sh', ['stop', '--scope', 'model:@cf/openai/gpt-oss-20b', '--ledgers', 'A,B', '--reason', 'モデルの障害', '--yes'])
+    assert.equal(stop.status, 0, stop.output)
+    const resolve = run(files, 'control.sh', ['resolve-unknown', '--ledger', 'A', '--operation', 'op_123', '--amount-microusd', '1800', '--operator', 'alice', '--yes'])
+    assert.equal(resolve.status, 0, resolve.output)
+    assert.deepEqual(pushed(), [
+      { queue, request: { body: { command: 'stop', ledgers: ['A', 'B'], scope: 'model:@cf/openai/gpt-oss-20b', reason: 'モデルの障害', operator: 'tester' }, content_type: 'json' } },
+      { queue, request: { body: { command: 'resolve_unknown', ledger: 'A', operationId: 'op_123', amountMicroUsd: 1800, operator: 'alice' }, content_type: 'json' } },
+    ])
+
+    // 形の違う指示は、送る前に終了コード 2 で止めます。
+    const invalid = [
+      ['stop', '--scope', 'intake'],
+      ['stop', '--scope', 'everything', '--reason', 'x'],
+      ['resume', '--scope', 'intake', '--reason', 'x'],
+      ['resend-audit', '--ledgers', 'A,Z'],
+      ['resolve-unknown', '--ledger', 'A'],
+      ['resolve-unknown', '--ledger', 'A', '--operation', 'op_1', '--amount-microusd', '1.5'],
+      ['delete-everything'],
+    ]
+    for (const args of invalid) assert.equal(run(files, 'control.sh', [...args, '--yes']).status, 2, args.join(' '))
+    assert.equal(run(files, 'control.sh', ['resume', '--scope', 'intake', '--yes'], { USER: '' }).status, 2)
+    assert.equal(pushed().length, 2)
+  })
+})
+
+test('入力がそろっていない構築は、できる所まで進めて、残りを案内する', () => {
+  const files = environment({
+    state: { failures: ['billing spend-policies create'] },
+    settings: ["RAG_ZONE='example.test'", "RAG_FIRST_USER_ID='admin'", "RAG_SPEND_ALERT_EMAIL='billing@example.test'", "RAG_MTLS='off'"],
+    data: false,
+  })
+  const result = run(files, 'setup.sh', ['--yes'])
+  assert.equal(result.status, 3, result.output)
+  // 資料のデータ、利用者のパスワード、利用額の通知が残ります。
+  for (const id of ['vector-data', 'first-user', 'spend-alert', 'budget-alert']) assert.match(result.stdout, new RegExp(`（${id}）`))
+  assert.match(result.stdout, /pnpm run index/)
+  assert.match(result.stdout, /read -rs RAG_FIRST_USER_PASSWORD/)
+  assert.match(result.stdout, /行いませんでした: アプリのクライアントの登録/)
+
+  const state = cfState(files)
+  // mTLS を使わない構成では、証明書と管理用のクライアントを作らず、ルールは 2 件になります。
+  assert.equal(state.certificates.length, 0)
+  assert.deepEqual(state.mtlsHostnames, [])
+  assert.equal(state.rulesets.find(ruleset => ruleset.phase === 'http_request_firewall_custom').rules.length, 2)
+  assert.equal(Object.keys(state.workers).length, 5)
+  assert.deepEqual(state.vectorize.map(index => index.vectors), [0, 0, 0])
+  assert.deepEqual(state.spendPolicies, [])
+  assert.match(result.stdout, /質問を送れるクライアントが、定期試験のクライアントのほかにありません/)
+
+  // データとパスワードを渡すと、残りが済みます。
+  for (const name of ['docs', 'source', 'tests']) writeFileSync(join(files.dataDir, `${name}.ndjson`), `${JSON.stringify({ id: `${name}-0`, values: Array.from({ length: 1024 }, () => 0.1) })}\n`)
+  const state2 = cfState(files)
+  state2.failures = []
+  writeFileSync(files.cfState, JSON.stringify(state2))
+  const second = run(files, 'setup.sh', ['--yes', '--done', 'budget-alert'], { RAG_FIRST_USER_PASSWORD: PASSWORD })
+  assert.equal(second.status, 0, second.output)
+  assert.deepEqual(cfState(files).vectorize.map(index => index.vectors), [1, 1, 1])
+  assert.equal(cfState(files).spendPolicies.length, 2)
+  assert.match(second.stdout, /完了: 利用者 admin（登録）/)
+})
