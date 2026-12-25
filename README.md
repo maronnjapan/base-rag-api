@@ -2,10 +2,22 @@
 
 設定ファイルに書いたディレクトリにあるファイルの内容をもとに、質問に回答する HTTP API の実装です。
 
-**Cloudflare の本番設計を読むなら、[00　まず読む図解 PDF（全 13 ページ）](./docs/Cloudflare本番設計/00_まず読む_Cloudflare本番設計.pdf) から始めてください。**
-詳しい設定は [01　全体像と目次](./docs/Cloudflare本番設計/01_全体像と目次.md) から探せます。ファイル名の番号は PDF のページに対応します。
+このリポジトリには、次の 2 つの構成が入っています。
 
-本番設計は導入前の案です。この README では、共有キーで認証する[現行 API の実装](./docs/README.md#現行実装)とセットアップ手順を説明します。
+| 構成 | 場所 | 説明している資料 |
+| --- | --- | --- |
+| 開発用の API。共有キーで認証する | `app/` | この README と [現行実装の資料](./docs/README.md#現行実装) |
+| 本番用の構成。認証、予算の管理、監査記録、監視を加えた 5 つの Worker | `workers/`、`scripts/production/` | [本番構成の資料](./docs/README.md#本番構成) |
+
+本番用の構成は、Cloudflare のゾーン Free と Workers Paid で運用します。
+`scripts/production/setup.sh` を実行すると、リソースの作成から Worker のデプロイまでが順に進みます。
+構成を決めた理由は [01　本番構成と、その構成にした理由](./docs/本番構成/01_構成と選んだ理由.md)、構築の手順は [02　構築の手順](./docs/本番構成/02_構築の手順.md)、公開したあとの操作は [03　運用の操作](./docs/本番構成/03_運用の操作.md) にあります。
+もとにした設計は、[00　まず読む図解 PDF（全 13 ページ）](./docs/Cloudflare本番設計/00_まず読む_Cloudflare本番設計.pdf) と [01　全体像と目次](./docs/Cloudflare本番設計/01_全体像と目次.md) で確認できます。
+
+本番用の構成は、実際の Cloudflare アカウントではまだ動かしていません。
+確かめた範囲は [確かめていないこと](./docs/本番構成/01_構成と選んだ理由.md#確かめていないこと) に書いています。
+
+この README では、開発用の API の実装とセットアップ手順を説明します。
 
 大量のデータから学習した結果を使って、入力から出力を計算するプログラムを、**AI モデル**と呼びます。
 AI モデルのうち、文章を入力すると文章を出力するものを **LLM**（大規模言語モデル）と呼びます。
@@ -619,3 +631,25 @@ pnpm test
 `pnpm test` は、`app/test/` にあるテストを実行します。
 テストは、Cloudflare、Vercel AI Gateway、Anthropic の API への通信を、決まった応答を返す関数に置き換えて実行します。
 そのため、アカウントや API キーが無くても実行できます。
+
+`workers/` を変更したときは、次のコマンドも実行します。
+
+```bash
+pnpm check:workers
+pnpm test:workers
+pnpm build:workers
+```
+
+`pnpm check:workers` は、5 つの Worker の型検査を実行します。
+`pnpm test:workers` は、Worker ごとのテストと、Worker をつないだテスト（`workers/e2e`）を実行します。
+`pnpm build:workers` は、5 つの Worker を `cf build` でビルドします。
+この 3 つも、Cloudflare のアカウントが無くても実行できます。
+
+`scripts/production/` を変更したときは、次のコマンドも実行します。
+
+```bash
+pnpm test:production
+```
+
+`pnpm test:production` は、本番環境を構築するスクリプトのテストを実行します。
+`cf` と `curl` をテスト用の偽のコマンドに置き換えて実行するので、Cloudflare のアカウントが無くても実行できます。

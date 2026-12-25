@@ -64,3 +64,65 @@ python3 .agents/skills/yomiyasu/scripts/yomiyasu_lint.py <ファイルのパス>
 - 仕様書などから引用した原文。推敲したら、引用が原文と一致しているかを確かめます。
 - プログラムが読む文字列。識別子、テストの名前、テストが比べるエラーメッセージが当てはまります。
 - `.agents/skills/natural-japanese/` と `.agents/skills/yomiyasu/` の中のファイル。公開されているスキルのコピーで、更新すると置き換わるためです。
+
+## コードを変えるとき
+
+### フォルダの役割
+
+| パス | 内容 |
+| --- | --- |
+| `app/` | 開発用の API。共有キーで認証する。`rag.config.ts` とリポジトリの直下の `setup.sh` で動かす |
+| `workers/auth`、`workers/api`、`workers/state`、`workers/audit`、`workers/monitor` | 本番用の 5 つの Worker |
+| `workers/shared/` | 5 つの Worker が共有するコード。Worker の間の呼び出しの形と台帳の上限は `contracts.ts`、Worker とリソースの名前は `stack.ts` にある |
+| `workers/e2e/` | Worker をつないだテスト。デプロイしない |
+| `scripts/production/` | 本番環境を構築するスクリプト（`setup.sh`）、運用の指示を送るスクリプト（`control.sh`）、署名鍵を入れ替えるスクリプト（`rotate-signing-key.sh`） |
+| `docs/本番構成/` | 本番用の構成の資料。構成、構築の手順、運用の操作を説明する |
+| `docs/Cloudflare本番設計/` | 本番用の構成のもとにした設計の資料。数値とパスは説明用の例 |
+
+### 確認のコマンド
+
+コードを変えたら、リポジトリの直下で次のコマンドを実行し、すべて通ることを確かめます。
+pnpm は `package.json` の `packageManager` に書いてあるバージョンを使います。
+
+```sh
+pnpm check
+pnpm test
+```
+
+`workers/` を変えたときは次のコマンドも実行します。
+
+```sh
+pnpm check:workers
+pnpm test:workers
+pnpm build:workers
+```
+
+`scripts/production/` を変えたときは次のコマンドも実行します。
+`workers/shared/stack.ts`、Worker の `cloudflare.config.ts`、`workers/state/src/control.ts` を変えたときも実行します。構築スクリプトが、これらのファイルを読むためです。
+
+```sh
+pnpm test:production
+```
+
+このテストは Cloudflare に接続しません。
+`cf` の代わりに `scripts/production/test/fake-cf.mjs`、`curl` の代わりに `fake-curl.mjs` を使います。
+
+### コードの決まり
+
+- `workers/auth/src/oidc-provider/` は、`maronn-oidc generate` が生成したコードです。書き換えてよいのは次の 3 つのファイルだけです。作り直したときは同じ変更をもう一度加えます。
+  - `db/instance.ts`
+  - `features/mtls/request.ts`
+  - `features/mtls/certificate.ts`
+- `workers/shared/contracts.ts` は、Worker の間の呼び出しの形を決めています。変えるときは呼ぶ側と呼ばれる側の Worker を両方直し、`workers/e2e` のテストも直します。Worker は 1 つずつデプロイされるので、デプロイの途中で新しい Worker と古い Worker が組み合わさっても失敗しない変更にします。
+- 上限、単価、通知の条件を変えるときは、`docs/本番構成/` の該当する箇所も直します。
+- 料金、上限、仕様を資料に書くときは、Cloudflare の公式ドキュメントで確かめ、リンクを付けます。
+
+### AI が実行しない操作
+
+次の操作は実際の Cloudflare アカウントの状態を変えるので、人が実行します。AI は実行しません。
+
+- `cf deploy`。`--dry-run` を付けたときは実行してかまいません。
+- `scripts/production/` の `setup.sh`、`control.sh`、`rotate-signing-key.sh`。`--dry-run`、`--list`、`--help` を付けたときは実行してかまいません。`pnpm test:production` は、偽の `cf` を使うので実行してかまいません。
+- `cf auth` などの、サインインの操作。
+
+Secret の値、`production.env`、`.production/` の中のファイルを、コミット、コメント、会話での回答に含めません。
