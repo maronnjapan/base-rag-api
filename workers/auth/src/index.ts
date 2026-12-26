@@ -15,8 +15,19 @@ import { REQUEST_ID_HEADER, type AuthEnv } from './env.ts'
  * 3. リクエスト ID を決め、応答の `X-Request-ID` で返す。
  */
 
-/** クライアント証明書を求めるホストで受け付けるパス。どれも POST だけを受け付ける。 */
-const MTLS_PATHS = new Set(['/token', '/revoke'])
+/**
+ * クライアント証明書を求めるホストで受け付けるパスと、パスごとのメソッド。
+ *
+ * クライアントが直接呼ぶエンドポイントだけを置く（RFC 8705 §5）。
+ * Client Credentials だけでなく、認可コードフローのクライアントも証明書を使えるように、PAR と UserInfo も受け付ける。
+ * ブラウザーが開く `/authorize`、`/login`、`/consent` は、証明書を求めないホストだけで受け付ける。
+ */
+const MTLS_ROUTES: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['/token', new Set(['POST'])],
+  ['/revoke', new Set(['POST'])],
+  ['/par', new Set(['POST'])],
+  ['/userinfo', new Set(['GET', 'POST'])],
+])
 
 type HostRole = 'public' | 'mtls'
 
@@ -70,7 +81,7 @@ export async function handle(request: Request, env: AuthEnv, ctx?: ExecutionCont
   const url = new URL(request.url)
   const role = hostRoleOf(env, url.hostname)
   if (!role) return refuse(404, 'not_found', requestId)
-  if (role === 'mtls' && !(request.method === 'POST' && MTLS_PATHS.has(url.pathname))) return refuse(404, 'not_found', requestId)
+  if (role === 'mtls' && !MTLS_ROUTES.get(url.pathname)?.has(request.method)) return refuse(404, 'not_found', requestId)
 
   const prepared = withVerifiedClientCertificate(request, role === 'mtls')
   if (role === 'mtls' && !prepared.headers.has(VERIFIED_CERTIFICATE_HEADER)) {

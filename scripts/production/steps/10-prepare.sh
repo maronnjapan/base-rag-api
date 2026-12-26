@@ -98,8 +98,9 @@ step_settings() {
     '小文字の英字で始め、小文字の英字、数字、ハイフンだけを使って、20 文字までにしてください。Worker とリソースの名前の先頭に付きます。'
 
   if [[ -z "$(setting RAG_MTLS)" && $INTERACTIVE -eq 1 ]]; then
-    note '管理用のサーバーから、クライアント証明書を使って接続できるようにするかどうかを決めます（mTLS）。'
+    note 'サーバーから、クライアント証明書を使って接続できるようにするかどうかを決めます（mTLS）。'
     note '使うときは、auth-mtls と api-mtls のホスト名、クライアント証明書、管理用のクライアントを作ります。'
+    note '利用者がログインするアプリのサーバーも、RAG_APP_SENDER を mtls にすると、クライアント証明書を使えます。'
     ask 'クライアント証明書を使う接続を用意しますか (y/n)' 'y'
     if [[ "$REPLY_TEXT" == n || "$REPLY_TEXT" == N ]]; then save_setting RAG_MTLS off; else save_setting RAG_MTLS on; fi
   fi
@@ -110,6 +111,15 @@ step_settings() {
 
   load_stack
 
+  case "$APP_SENDER" in
+    dpop) ;;
+    mtls)
+      [[ "$MTLS" == on ]] || die 'RAG_APP_SENDER が mtls ですが、クライアント証明書を使う接続を用意しない設定です（RAG_MTLS=off）。' \
+        'RAG_MTLS を on にするか、RAG_APP_SENDER を dpop にしてください。'
+      ;;
+    *) die "RAG_APP_SENDER の値を使えません: $APP_SENDER" 'dpop か mtls を書いてください。' ;;
+  esac
+
   note "ゾーン: $ZONE"
   note "名前の先頭に付ける文字: $PREFIX"
   note "認可サーバー: $ISSUER"
@@ -118,6 +128,11 @@ step_settings() {
     note "クライアント証明書を使う接続（mTLS）: 用意します（$AUTH_MTLS_HOST、$API_MTLS_HOST）"
   else
     note 'クライアント証明書を使う接続（mTLS）: 用意しません（RAG_MTLS=off）'
+  fi
+  if [[ "$APP_SENDER" == mtls ]]; then
+    note 'アプリのトークンを結び付ける相手: アプリのサーバーが持つクライアント証明書（RAG_APP_SENDER=mtls）'
+  else
+    note 'アプリのトークンを結び付ける相手: アプリが持つ DPoP の鍵（RAG_APP_SENDER=dpop）'
   fi
   note "Worker: $STATE_WORKER、$AUDIT_WORKER、$AUTH_WORKER、$API_WORKER、$MONITOR_WORKER"
 
@@ -244,44 +259,6 @@ choose_account() {
     return 0
   fi
   stop_for_setting CLOUDFLARE_ACCOUNT_ID '操作する Cloudflare のアカウントの ID。上の一覧のかっこの中の値' 'アカウントの ID'
-}
-
-# ------------------------------------------------------------
-# plan: Workers Paid を契約しているかを確かめる
-# ------------------------------------------------------------
-
-# 契約の一覧に Workers Paid があるかどうかを調べます。API の応答の形は確かめられていないので、名前で探します。
-plan_is_paid() {
-  cf_read accounts subscriptions get || return 1
-  json_true "$CF_OUT" 'rows.some(row => /workers[ _-]?paid/i.test(JSON.stringify(row)))'
-}
-
-step_plan() {
-  if manual_is_done workers-paid; then
-    kept 'Workers Paid（契約済みと記録されています）'
-    return 0
-  fi
-  if can_lookup && plan_is_paid; then
-    kept 'Workers Paid（契約を確かめました）'
-    return 0
-  fi
-  manual_step workers-paid blocking '' 'Workers Paid を契約する' \
-    'この構成の Worker は、Workers の有料プラン（Workers Paid）で動かします。
-無料プランでは、1 回のリクエストで使える CPU 時間が 10 ミリ秒までです。
-この構成の Worker は、パスワードの照合のように、それより長い CPU 時間を使う処理を行います。
-そのため、CPU 時間の上限を、認可サーバーは 1,000 ミリ秒、API は 2,000 ミリ秒に設定しています。
-料金は、アカウントごとに月 5 USD からです。
-  上限の出典: https://developers.cloudflare.com/workers/platform/limits/
-  料金の出典: https://developers.cloudflare.com/workers/platform/pricing/' \
-    'プランを購入するには、支払い方法を登録し、本人が購入を確定する必要があります。
-スクリプトが代わりに行うことはできません。' \
-    'https://dash.cloudflare.com/?to=/:account/workers-and-pages' \
-    '1. 上のページを開きます。
-2. プランを変更する項目を開き、Workers Paid を選びます。
-3. 支払い方法を登録し、購入を確定します。
-画面の項目の名前は、変わることがあります。見つからないときは、料金の出典のページを見てください。' \
-    'スクリプトは cf accounts subscriptions get で契約を調べましたが、Workers Paid を見つけられませんでした。
-契約済みのときも、この案内が出ることがあります。そのときは、契約済みであることをスクリプトに伝えてください。'
 }
 
 # ------------------------------------------------------------

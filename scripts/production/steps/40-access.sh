@@ -48,7 +48,7 @@ const request = {
   cf: { bin: env.REG_CF_BIN, cwd: env.REG_CF_CWD, databaseId: env.REG_DATABASE_ID },
   known: JSON.parse(env.REG_KNOWN || "{}"),
 }
-if (env.REG_APP_ID) request.app = { clientId: env.REG_APP_ID, clientName: env.REG_APP_NAME, redirectUris: list(env.REG_APP_REDIRECT_URIS) }
+if (env.REG_APP_ID) request.app = { clientId: env.REG_APP_ID, clientName: env.REG_APP_NAME, redirectUris: list(env.REG_APP_REDIRECT_URIS), certificateFile: env.REG_APP_CERTIFICATE || undefined }
 if (env.REG_ADMIN_ID) request.admin = { clientId: env.REG_ADMIN_ID, clientName: env.REG_ADMIN_NAME, certificateFile: env.REG_ADMIN_CERTIFICATE }
 if (env.REG_MONITOR_ID) request.monitor = { clientId: env.REG_MONITOR_ID, clientName: env.REG_MONITOR_NAME, secretName: "PROBE_CLIENT_SECRET" }
 if (env.REG_USER_ID) {
@@ -151,7 +151,7 @@ step_register() {
 
   # 1. 定期試験のクライアント。Monitor Worker が、トークンの発行から回答までを 15 分ごとに試すために使います。
   export REG_MONITOR_ID="$MONITOR_CLIENT_ID" REG_MONITOR_NAME="$PREFIX の定期試験"
-  unset REG_APP_ID REG_ADMIN_ID REG_USER_ID
+  unset REG_APP_ID REG_APP_CERTIFICATE REG_ADMIN_ID REG_USER_ID
 
   # 2. アプリのクライアント。利用者がログインして質問するアプリです。
   uris="$(setting RAG_APP_REDIRECT_URIS)"
@@ -172,7 +172,12 @@ step_register() {
   if [[ -n "$uris" ]]; then
     valid_redirect_uris "$uris" || die "RAG_APP_REDIRECT_URIS の値を、リダイレクト URI として読めません: $uris" \
       'https:// で始まる URL を、コンマで区切って書いてください。手元の開発用には http://localhost も使えます。'
-    export REG_APP_ID="$app_id" REG_APP_NAME="$PREFIX のアプリ" REG_APP_REDIRECT_URIS="$uris"
+    if [[ "$APP_SENDER" == mtls ]]; then
+      # 登録にはクライアント証明書が要るので、証明書を発行する mtls の手順で登録します。
+      note "アプリのクライアント $app_id は、クライアント証明書を発行する mtls の手順で登録します（RAG_APP_SENDER=mtls）。"
+    else
+      export REG_APP_ID="$app_id" REG_APP_NAME="$PREFIX のアプリ" REG_APP_REDIRECT_URIS="$uris"
+    fi
   elif [[ $DRY_RUN -eq 1 ]]; then
     note 'RAG_APP_REDIRECT_URIS が設定されていないので、アプリのクライアントは登録の予定に入れません。'
   else

@@ -174,49 +174,80 @@ step_secrets() {
 # alert-email: 監視の通知メールを送れるようにする（メールを使うときだけ）
 # ------------------------------------------------------------
 
+# ensure_sending_domain <ドメイン>
+#   送信元のドメインが Email Service（Email Sending）に登録されていなければ、登録して、送信に使う DNS レコードを足します。
+#   登録できなかったときは、0 以外を返します。
+#   一覧の項目は、name（ドメイン）、tag（ID）、enabled（送信できるか）を持ちます。
+#   出典: https://developers.cloudflare.com/api/resources/email_sending/subresources/subdomains/methods/list/
+ensure_sending_domain() {
+  local domain="$1" domains='[]' found tag
+  if can_lookup; then
+    cf_read email-sending subdomains list --zone "$(zone_ref)" || return 1
+    domains="$(json_query "$CF_OUT" 'rows')"
+  fi
+  found="$(json_query "$domains" "d.find(row => row.name === $(js_string "$domain"))")"
+  if [[ -n "$found" ]] && json_true "$found" 'd.enabled !== false'; then
+    kept "メールの送信元のドメイン（$domain）"
+    return 0
+  fi
+
+  # 送信を止めてあるドメインは、同じコマンドで送信できる状態に戻ります。
+  cf_try_change email-sending subdomains create --zone "$(zone_ref)" --name "$domain" || return 1
+  changed "メールの送信元のドメイン（$domain を Email Service に登録）"
+  if [[ $DRY_RUN -eq 1 ]]; then
+    note "--dry-run なので実行しません: cf email-sending subdomains dns fix <登録したドメインの ID> --zone $(zone_ref)"
+    return 0
+  fi
+  tag="$(json_query "$CF_OUT" '(d && d.result && d.success !== undefined ? d.result : d)?.tag ?? ""')"
+  if [[ -z "$tag" ]]; then
+    CF_ERR='Cloudflare の応答から、登録したドメインの ID を読めませんでした。'
+    return 1
+  fi
+  # 送信に使う DNS レコード（cf-bounce の MX と SPF、DKIM、DMARC）のうち、足りないものを足します。
+  # ほかのメールサービスの MX レコードなどが同じ名前にあると、Cloudflare はこの操作を断ります。
+  cf_try_change email-sending subdomains dns fix "$tag" --zone "$(zone_ref)" || return 1
+  changed "メールの送信に使う DNS レコード（$domain）"
+}
+
 step_alert_email() {
   if [[ -z "$ALERT_EMAIL_TO" || -z "$ALERT_EMAIL_FROM" ]]; then
     note 'メールでの通知は使いません（RAG_ALERT_EMAIL_TO と RAG_ALERT_EMAIL_FROM が空です）。'
     note '監視の通知は、Webhook を設定していれば Webhook に送られます。設定していなければ、ログにだけ残ります。'
     return 0
   fi
+  resolve_zone_id
 
   local domain="${ALERT_EMAIL_FROM##*@}"
-  manual_step alert-email later '' '監視の通知メールを送れるようにする' \
-    "Monitor Worker が異常を見つけたときに、$ALERT_EMAIL_TO へメールを送れるようにします。
-Worker からのメールの送信には、Cloudflare Email Service（Email Sending。ベータ版）を使います。
-Monitor Worker は、送信元を $ALERT_EMAIL_FROM、宛先を $ALERT_EMAIL_TO だけに限って送信します。" \
-    '送信元のドメインの登録は、ダッシュボードの画面の指示に従って進める操作です。
-宛先のアドレスの確認では、届いたメールの中のリンクを、受け取った本人が選びます。
-どちらも、スクリプトが代わりに行うことはできません。' \
-    'Cloudflare のダッシュボード: https://dash.cloudflare.com/
-  メニューの Compute > Email Service を開きます。' \
-    "1. 送信元のドメインを Email Service に登録します。
-   Compute > Email Service を開き、$domain を登録します。画面の指示に従ってください。
-   送信元のアドレスは、Email Service に登録したドメインのアドレスでなければなりません。
-   詳しい手順: https://developers.cloudflare.com/email-service/configuration/send-bindings/
-2. 宛先のアドレスを確認済みにします。この操作は、省いてもかまいません。
-   確認済みの宛先への送信は、無料です。
-   Workers Paid では、確認済みでない宛先にも送れます。月 3,000 通までは料金に含まれ、超えると 1,000 通ごとに 0.35 USD かかります。
-   Compute > Email Service > Email Routing > Destination Addresses で、$ALERT_EMAIL_TO を追加します。
-   届いたメールの「Verify email address」を選ぶと、確認済みになります。
-   詳しい手順: https://developers.cloudflare.com/email-service/configuration/destination-addresses/
-   料金: https://developers.cloudflare.com/email-service/platform/pricing/
-3. production.env に 2 つのアドレスを書き、Monitor Worker をデプロイし直します。
-   2 つのアドレスは、すでに設定されています。このあとの deploy の手順で、Monitor Worker に反映されます。
-   あとでアドレスを変えたときは、次のコマンドを実行します。
-     $SETUP_COMMAND --step deploy" \
-    '送信元のドメインの登録は、スクリプトから確かめられません。済ませたことを、スクリプトに伝えてください。
-1 と 2 が済む前にデプロイすると、Monitor Worker のデプロイか、メールの送信が失敗することがあります。'
+  note "Monitor Worker が異常を見つけたときに、$ALERT_EMAIL_FROM から $ALERT_EMAIL_TO へメールを送れるようにします。"
+  note 'メールの送信には、Cloudflare Email Service（Email Sending。ベータ版）を使います。'
 
-  # 宛先のアドレスが確認済みかどうかを調べます。応答の形は確かめられていないので、分からないときは分からないと伝えます。
+  if manual_is_done alert-email; then
+    kept "メールの送信元のドメイン（$domain。ダッシュボードで登録したと記録されています）"
+  elif ! ensure_sending_domain "$domain"; then
+    if [[ -n "$CF_ERR" ]]; then indent_text "$CF_ERR" >&2; fi
+    manual_step alert-email later '' '監視の通知メールの送信元のドメインを、ダッシュボードで登録する' \
+      "Monitor Worker が、$ALERT_EMAIL_FROM を送信元にしてメールを送れるようにします。
+送信元のアドレスは、Email Service に登録したドメインのアドレスでなければなりません。" \
+      "スクリプトは cf email-sending subdomains で $domain を登録しようとしましたが、Cloudflare が受け付けませんでした（上のエラー）。
+$domain がゾーン $ZONE のドメインでないときと、同じ名前にほかのメールサービスの DNS レコードがあるときは、登録できません。" \
+      'Cloudflare のダッシュボード: https://dash.cloudflare.com/
+  メニューの Compute > Email Service を開きます。
+  説明: https://developers.cloudflare.com/email-service/configuration/domains/' \
+      "1. Compute > Email Service > Email Sending を開き、Onboard Domain を選びます。
+2. $domain を選び、画面の指示に従って DNS レコードを足します。
+3. ほかのメールサービスの MX レコードがあって登録できないときは、上の説明のページに従ってレコードを整理します。" \
+      'スクリプトからは確かめられません。登録を済ませたことを、スクリプトに伝えてください。'
+  fi
+
+  # 宛先のアドレスが確認済みかどうかを調べます。Workers Paid では確認済みでない宛先にも送れるので、結果は知らせるだけにします。
+  # 料金の出典: https://developers.cloudflare.com/email-service/platform/pricing/
   if can_lookup && cf_read email-routing addresses list --verified true; then
     if json_true "$CF_OUT" "rows.some(row => row.email === $(js_string "$ALERT_EMAIL_TO"))"; then
       note "宛先のアドレス $ALERT_EMAIL_TO は、確認済みです。"
     else
-      note "宛先のアドレス $ALERT_EMAIL_TO は、確認済みのアドレスの一覧に見つかりませんでした。"
+      note "宛先のアドレス $ALERT_EMAIL_TO は、確認済みのアドレスの一覧に見つかりませんでした。Workers Paid では、確認済みでない宛先にも送れます。"
     fi
   else
-    note '宛先のアドレスが確認済みかどうかは、確かめられませんでした。'
+    note '宛先のアドレスが確認済みかどうかは、確かめられませんでした。Workers Paid では、確認済みでない宛先にも送れます。'
   fi
 }

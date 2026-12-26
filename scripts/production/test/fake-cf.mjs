@@ -26,7 +26,6 @@ function fail(message, code = 1) {
 const DEFAULT_STATE = {
   signedIn: true,
   accounts: [{ id: 'account-1', name: 'テスト用のアカウント' }],
-  workersPaid: true,
   zones: [],
   d1: [],
   queues: [],
@@ -39,7 +38,9 @@ const DEFAULT_STATE = {
   certificates: [],
   mtlsHostnames: [],
   spendPolicies: [],
+  alertPolicies: [],
   emailAddresses: [],
+  emailSendingDomains: [],
   pushed: [],
   // コマンドの先頭（例: "billing spend-policies create"）を書くと、そのコマンドが失敗します。
   failures: [],
@@ -132,9 +133,6 @@ const workerNameOf = dir => `${process.env.RAG_STACK_PREFIX || 'rag'}-${basename
 switch (true) {
   case path === 'accounts list':
     out(state.accounts)
-    break
-  case path === 'accounts subscriptions get':
-    out(state.workersPaid ? [{ id: 'subscription-1', rate_plan: { id: 'workers_paid', public_name: 'Workers Paid' } }] : [])
     break
 
   case path === 'zones list':
@@ -303,6 +301,36 @@ switch (true) {
     out(state.emailAddresses.map(email => ({ email, verified: '2026-01-01T00:00:00Z' })))
     break
 
+  // 項目の名前は、API の資料の応答（name、tag、enabled など）に合わせています。
+  case path === 'email-sending subdomains list':
+    zoneOf()
+    out(state.emailSendingDomains)
+    break
+  case path === 'email-sending subdomains create': {
+    const zone = zoneOf()
+    const name = flags.name
+    if (name !== zone.name && !String(name).endsWith(`.${zone.name}`)) fail(`sending subdomain must belong to the zone: ${name}`)
+    let domain = state.emailSendingDomains.find(candidate => candidate.name === name)
+    if (domain) {
+      domain.enabled = true
+    } else {
+      domain = { tag: id('sending'), name, enabled: true, dkim_selector: 'cf-bounce', return_path_domain: `cf-bounce.${name}`, dnsRecords: false }
+      state.emailSendingDomains.push(domain)
+    }
+    save()
+    out(domain)
+    break
+  }
+  case path.startsWith('email-sending subdomains dns fix '): {
+    zoneOf()
+    const domain = state.emailSendingDomains.find(candidate => candidate.tag === positional[4])
+    if (!domain) fail(`sending subdomain not found: ${positional[4]}`)
+    domain.dnsRecords = true
+    save()
+    out({ tag: domain.tag })
+    break
+  }
+
   case path.startsWith('rulesets entrypoint get '): {
     const zone = zoneOf()
     const ruleset = state.rulesets.find(candidate => candidate.zone === zone.id && candidate.phase === positional[3])
@@ -435,6 +463,33 @@ switch (true) {
     })
     save()
     out(policy)
+    break
+  }
+
+  case path === 'alerting policies list':
+    out(state.alertPolicies)
+    break
+  case path === 'alerting policies create':
+  case path.startsWith('alerting policies update '): {
+    const body = bodyOf(flags)
+    if (typeof body.name !== 'string' || typeof body.enabled !== 'boolean' || typeof body.alert_type !== 'string') fail('name, alert_type and enabled are required')
+    const dollars = body.filters?.total_spend_dollars
+    // billing_budget_alert は、金額を 0 より大きい数の文字列で、ちょうど 1 つ受け取ります。
+    if (body.alert_type === 'billing_budget_alert' && !(Array.isArray(dollars) && dollars.length === 1 && typeof dollars[0] === 'string' && Number(dollars[0]) > 0)) {
+      fail('filters.total_spend_dollars must hold exactly one value greater than zero')
+    }
+    if (path === 'alerting policies create') {
+      const policy = { id: id('alert'), ...body }
+      state.alertPolicies.push(policy)
+      save()
+      out({ id: policy.id })
+      break
+    }
+    const policy = state.alertPolicies.find(candidate => candidate.id === positional[3])
+    if (!policy) fail(`policy not found: ${positional[3]}`)
+    Object.assign(policy, body)
+    save()
+    out({ id: policy.id })
     break
   }
 

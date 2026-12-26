@@ -417,6 +417,9 @@ load_stack() {
     AUDIT_BUCKET=d.names.auditBucket AI_GATEWAY=d.names.aiGateway \
     MONITOR_CLIENT_ID=d.monitorClientId ALERT_EMAIL_TO=d.alertEmailTo ALERT_EMAIL_FROM=d.alertEmailFrom \
     VECTOR_DIMENSIONS=d.dimensions
+  # アプリのトークンを結び付ける相手です。dpop はアプリが持つ鍵、mtls はアプリのサーバーが持つクライアント証明書です。
+  APP_SENDER="$(setting RAG_APP_SENDER)"
+  APP_SENDER="${APP_SENDER:-dpop}"
 }
 
 # ゾーンを指定する引数です。ID が分かっていれば ID を、分からなければドメイン名を使います。

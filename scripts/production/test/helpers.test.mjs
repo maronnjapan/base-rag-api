@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { controlRequestOf } from '../helpers/control-message.mjs'
-import { fingerprintOf, register, toRestStatement } from '../helpers/register.mjs'
+import { clientRegistrationsOf, fingerprintOf, register, toRestStatement } from '../helpers/register.mjs'
 import { FREE_CUSTOM_RULE_LIMIT, customRules, emergencyRule, planRules, rateLimitRules } from '../helpers/rules.mjs'
 import { parseSettings, withSetting } from '../helpers/settings.mjs'
 import { generateSigningJwks, publicJwksOf } from '../helpers/signing-keys.mjs'
@@ -63,6 +63,33 @@ test('WAF のルール: mTLS を使う構成では 4 件、使わない構成で
   // 失効した証明書も拒否します。
   assert.match(withMtls.at(-1).expression, /cert_verified or cf\.tls_client_auth\.cert_revoked/)
   assert.equal(new Set(withMtls.map(rule => rule.ref)).size, 4)
+})
+
+test('WAF のルール: 証明書を求める認可サーバーは、クライアントが直接呼ぶエンドポイントだけを通す', () => {
+  const rule = customRules(STACK).find(candidate => candidate.ref.endsWith('auth_mtls_paths'))
+  // 認可コードフローのクライアントも証明書を使えるように、PAR と UserInfo を通します。
+  assert.match(rule.expression, /http\.request\.method eq "POST" and http\.request\.uri\.path in \{"\/token" "\/revoke" "\/par" "\/userinfo"\}/)
+  assert.match(rule.expression, /http\.request\.method eq "GET" and http\.request\.uri\.path eq "\/userinfo"/)
+  // ブラウザーが開くエンドポイントは、証明書を求めないホストだけで受け付けます。
+  for (const path of ['/authorize', '/login', '/consent']) assert.ok(!rule.expression.includes(`"${path}"`))
+})
+
+test('登録: アプリは、DPoP の鍵かクライアント証明書のどちらかにトークンを結び付ける', () => {
+  const dir = workDir()
+  const key = join(dir, 'app.key')
+  const certificateFile = join(dir, 'app.pem')
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', certificateFile, '-days', '1', '-subj', '/CN=rag-app'], { stdio: 'ignore' })
+  const app = { clientId: 'rag-app', clientName: 'rag のアプリ', redirectUris: ['https://app.example.com/callback'] }
+
+  const [withKey] = clientRegistrationsOf({ app }, () => 'secret')
+  assert.deepEqual([withKey.clientType, withKey.tokenEndpointAuthMethods, withKey.dpopBoundAccessTokens, withKey.tlsClientCertificateBoundAccessTokens], ['public', ['none'], true, undefined])
+
+  // 証明書を渡すと、認可コードフローのまま、証明書で認証して証明書に結び付けるクライアントになります。
+  const [withCertificate] = clientRegistrationsOf({ app: { ...app, certificateFile } }, () => 'secret')
+  assert.deepEqual(withCertificate.grantTypes, ['authorization_code', 'refresh_token'])
+  assert.deepEqual([withCertificate.clientType, withCertificate.tokenEndpointAuthMethods, withCertificate.dpopBoundAccessTokens, withCertificate.tlsClientCertificateBoundAccessTokens], ['confidential', ['self_signed_tls_client_auth'], false, true])
+  assert.equal(withCertificate.keys.self_signed_tls_client_auth.keys[0].x5c.length, 1)
+  assert.notEqual(fingerprintOf(withKey), fingerprintOf(withCertificate))
 })
 
 test('WAF のルール: レート制限は、10 秒に 50 回を超えたら 10 秒拒否する', () => {

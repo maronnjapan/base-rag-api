@@ -97,17 +97,76 @@ step_spend() {
     fi
   fi
 
-  # Workers AI と Vectorize の料金は、上の通知の対象になりません。アカウント全体の利用額の通知で補います。
-  manual_step budget-alert later '' 'アカウント全体の利用額の通知（Budget alert）を作る' \
+  # Workers AI と Vectorize の料金は、上の通知の対象になりません。アカウント全体の利用額の通知（Budget alert）で補います。
+  ensure_budget_alert "$email"
+}
+
+# アカウント全体の利用額の通知（Budget alert）を送る金額（USD）の既定値です。RAG_BUDGET_ALERT_USD で変えられます。
+# 台帳 4 つの 1 か月の予算の合計は 300 USD です（workers/shared/contracts.ts の QUOTA.ledgerMonthlyMicroUsd の 4 倍）。
+# 台帳が上限に達する前に気づけるように、その 80 % にしています。
+DEFAULT_BUDGET_ALERT_USD=240
+
+# ensure_budget_alert <通知先>
+#   アカウント全体の従量課金の合計が決めた金額を超えたときにメールを送る通知を、cf alerting policies で作ります。
+#   通知の種類は billing_budget_alert、金額は filters.total_spend_dollars に文字列で 1 つ指定します。
+#   出典: https://developers.cloudflare.com/api/resources/alerting/subresources/policies/methods/create/
+ensure_budget_alert() {
+  local email="$1" dollars name body policies='[]' found id failed=0
+  dollars="$(setting RAG_BUDGET_ALERT_USD)"
+  dollars="${dollars:-$DEFAULT_BUDGET_ALERT_USD}"
+  [[ "$dollars" =~ ^[0-9]+(\.[0-9]{1,2})?$ ]] && node -e 'process.exit(Number(process.argv[1]) > 0 ? 0 : 1)' "$dollars" ||
+    die "RAG_BUDGET_ALERT_USD の値を、金額として読めません: $dollars" '240 や 120.50 のように、0 より大きい USD の金額を書いてください。'
+  name="$PREFIX: アカウント全体の利用額の通知"
+
+  note 'Workers AI、Vectorize、D1、Queues、R2 を含む、アカウント全体の従量課金の合計が決めた金額を超えたときに、メールを受け取れるようにします。'
+  note '通知は知らせるだけで、利用を止めません。'
+
+  if [[ -z "$email" ]]; then
+    skipped "アカウント全体の利用額の通知（通知先のメールアドレスがありません。設定するときは、$ENV_FILE に RAG_SPEND_ALERT_EMAIL を書いて、spend の手順を実行してください）"
+    return 0
+  fi
+  if manual_is_done budget-alert; then
+    kept 'アカウント全体の利用額の通知（ダッシュボードで作ったと記録されています）'
+    return 0
+  fi
+
+  body="$(node -e 'const [name, dollars, email] = process.argv.slice(1)
+process.stdout.write(JSON.stringify({ name, alert_type: "billing_budget_alert", enabled: true, filters: { total_spend_dollars: [dollars] }, mechanisms: { email: [{ id: email }] } }))' "$name" "$dollars" "$email")"
+  if can_lookup; then
+    if cf_read alerting policies list; then policies="$(json_query "$CF_OUT" 'rows')"; else failed=1; fi
+  fi
+  if [[ $failed -eq 0 ]]; then
+    found="$(json_query "$policies" "d.find(policy => policy.alert_type === 'billing_budget_alert' && policy.name === $(js_string "$name"))")"
+    if [[ -z "$found" ]]; then
+      if cf_try_change alerting policies create --body "$body"; then
+        changed "アカウント全体の利用額の通知（$dollars USD を超えたら、$email に知らせる）"
+      else
+        failed=1
+      fi
+    elif json_true "$found" "d.enabled === true && d.filters?.total_spend_dollars?.length === 1 && Number(d.filters.total_spend_dollars[0]) === Number($(js_string "$dollars")) && (d.mechanisms?.email ?? []).some(item => item.id === $(js_string "$email"))"; then
+      kept "アカウント全体の利用額の通知（$dollars USD、$email）"
+    else
+      id="$(json_query "$found" 'd.id')"
+      if cf_try_change alerting policies update "$id" --body "$body"; then
+        changed "アカウント全体の利用額の通知（$dollars USD、$email に変更）"
+      else
+        failed=1
+      fi
+    fi
+  fi
+  if [[ $failed -eq 0 ]]; then return 0; fi
+
+  if [[ -n "$CF_ERR" ]]; then indent_text "$CF_ERR" >&2; fi
+  manual_step budget-alert later '' 'アカウント全体の利用額の通知（Budget alert）を、ダッシュボードで作る' \
     'Workers AI、Vectorize、D1、Queues、R2 を含む、アカウント全体の従量課金の合計が決めた金額を超えたときに、メールを受け取れるようにします。
-Workers AI の費用は、Worker の中の台帳が 1 か月 300 USD（台帳 4 つの合計）までに抑えます。この通知は、台帳が正しく働いているかを外から確かめるために使います。
-通知は知らせるだけで、利用を止めません。' \
-    'cf コマンドには、Budget alert を作るコマンドがありません。ダッシュボードでだけ作れます。' \
+Workers AI の費用は、Worker の中の台帳が 1 か月 300 USD（台帳 4 つの合計）までに抑えます。この通知は、台帳が正しく働いているかを外から確かめるために使います。' \
+    'スクリプトは cf alerting policies で通知を作ろうとしましたが、Cloudflare が受け付けませんでした（上のエラー）。
+アカウントの種類や、API トークンの権限（Notifications の編集）によっては、cf から作れないことがあります。' \
     'https://dash.cloudflare.com/?to=/:account/billing
   説明: https://developers.cloudflare.com/billing/manage/budget-alerts/' \
-    '1. 上のページで Billable Usage を開きます。
+    "1. 上のページで Billable Usage を開きます。
 2. Create budget alert を選びます。
-3. 通知を受け取る金額（USD）を入力して、保存します。台帳の上限に合わせるなら、300 USD より小さい金額にします。' \
+3. 通知を受け取る金額（$dollars USD）を入力して、保存します。" \
     'スクリプトからは確かめられません。設定を済ませたことを、スクリプトに伝えてください。'
 }
 
@@ -300,7 +359,8 @@ step_summary() {
   note "設定: $ENV_FILE"
   note "シークレットの保管ファイル: $SECRETS_FILE"
   note "作業の記録: $STATE_FILE"
-  if [[ "$MTLS" == on ]]; then note "クライアント証明書と秘密鍵: $STATE_DIR/admin-client.pem、$STATE_DIR/admin-client.key"; fi
+  if [[ "$MTLS" == on ]]; then note "管理用のサーバーのクライアント証明書と秘密鍵: $STATE_DIR/admin-client.pem、$STATE_DIR/admin-client.key"; fi
+  if [[ "$APP_SENDER" == mtls ]]; then note "アプリのサーバーのクライアント証明書と秘密鍵: $STATE_DIR/app-client.pem、$STATE_DIR/app-client.key"; fi
   note 'シークレットの保管ファイルと秘密鍵は、パスワード管理ツールなどの安全な場所に控えてください。'
   note 'なくすと、署名鍵と仮名の鍵を作り直すことになります。発行済みのトークンが使えなくなり、監査記録の利用者の仮名も変わります。'
 

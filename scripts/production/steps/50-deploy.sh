@@ -149,10 +149,26 @@ step_deploy() {
 # mtls: クライアント証明書を使う接続を用意する
 # ------------------------------------------------------------
 
-# 管理用のサーバーが使う、クライアント証明書のファイルです。
-ADMIN_KEY_FILE=''
-ADMIN_CSR_FILE=''
-ADMIN_CERT_FILE=''
+# いま扱っているクライアント証明書です。use_certificate が、管理用のサーバーのものか、アプリのサーバーのものに切り替えます。
+CERT_KEY_FILE=''
+CERT_CSR_FILE=''
+CERT_FILE=''
+# 作業の記録のキーの先頭と、表示に使う持ち主の名前です。
+CERT_STATE=''
+CERT_OWNER=''
+
+# use_certificate <admin|app>: 以降の操作が扱う証明書を選びます。
+#   管理用のサーバーの記録のキーは、前の版と同じ mtls.certificateId のままにしています。
+use_certificate() {
+  case "$1" in
+    admin) CERT_STATE='mtls' CERT_OWNER='管理用のサーバー' ;;
+    app) CERT_STATE='mtls.app' CERT_OWNER='アプリのサーバー' ;;
+    *) die "証明書の種類が分かりません: $1" ;;
+  esac
+  CERT_KEY_FILE="$STATE_DIR/$1-client.key"
+  CERT_CSR_FILE="$STATE_DIR/$1-client.csr"
+  CERT_FILE="$STATE_DIR/$1-client.pem"
+}
 
 # クライアント証明書の有効期間（日数）です。RAG_CLIENT_CERT_DAYS で変えられます。
 client_cert_days() {
@@ -166,7 +182,7 @@ CERT_STATUS=''
 certificate_is_active() {
   local id
   CERT_STATUS=''
-  id="$(state_get mtls.certificateId)"
+  id="$(state_get "$CERT_STATE.certificateId")"
   [[ -n "$id" ]] || return 1
   can_lookup || return 0
   cf_read ssl client-certificates get "$id" --zone "$(zone_ref)" || return 1
@@ -176,33 +192,33 @@ certificate_is_active() {
 
 # 秘密鍵と署名要求（CSR）を作り、Cloudflare が管理する CA に証明書を発行してもらいます。
 issue_client_certificate() {
-  local admin_id="$1" days body certificate id expires
+  local client_id="$1" days body certificate id expires
   days="$(client_cert_days)"
 
   if [[ $DRY_RUN -eq 1 ]]; then
-    note "--dry-run なので実行しません: openssl req -new -newkey rsa:2048 -nodes -keyout $ADMIN_KEY_FILE -out $ADMIN_CSR_FILE -subj /CN=$admin_id"
+    note "--dry-run なので実行しません: openssl req -new -newkey rsa:2048 -nodes -keyout $CERT_KEY_FILE -out $CERT_CSR_FILE -subj /CN=$client_id"
     note "--dry-run なので実行しません: cf ssl client-certificates create --zone $(zone_ref) --body <CSR と有効期間（${days} 日）>"
-    changed "クライアント証明書（発行。有効期間は ${days} 日）"
+    changed "${CERT_OWNER}のクライアント証明書（発行。有効期間は ${days} 日）"
     return 0
   fi
 
   mkdir -p "$STATE_DIR"
   chmod 700 "$STATE_DIR"
   # 作り直すときは、前の鍵と証明書を、日時を付けた名前で残します。どの証明書を使っていたかを、あとで確かめられるようにするためです。
-  if [[ -f "$ADMIN_KEY_FILE" || -f "$ADMIN_CERT_FILE" ]]; then
+  if [[ -f "$CERT_KEY_FILE" || -f "$CERT_FILE" ]]; then
     local stamp
     stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-    if [[ -f "$ADMIN_KEY_FILE" ]]; then mv "$ADMIN_KEY_FILE" "$ADMIN_KEY_FILE.$stamp"; fi
-    if [[ -f "$ADMIN_CERT_FILE" ]]; then mv "$ADMIN_CERT_FILE" "$ADMIN_CERT_FILE.$stamp"; fi
+    if [[ -f "$CERT_KEY_FILE" ]]; then mv "$CERT_KEY_FILE" "$CERT_KEY_FILE.$stamp"; fi
+    if [[ -f "$CERT_FILE" ]]; then mv "$CERT_FILE" "$CERT_FILE.$stamp"; fi
     note "前の鍵と証明書を、末尾に $stamp を付けた名前で残しました。"
   fi
 
   # 秘密鍵は手元で作ります。Cloudflare には、公開鍵を入れた署名要求だけを送ります。
-  (umask 077 && openssl req -new -newkey rsa:2048 -nodes -keyout "$ADMIN_KEY_FILE" -out "$ADMIN_CSR_FILE" -subj "/CN=$admin_id" >/dev/null 2>&1) ||
+  (umask 077 && openssl req -new -newkey rsa:2048 -nodes -keyout "$CERT_KEY_FILE" -out "$CERT_CSR_FILE" -subj "/CN=$client_id" >/dev/null 2>&1) ||
     die 'クライアント証明書の秘密鍵と署名要求を作れませんでした。' 'openssl のバージョンを確かめてください。'
-  chmod 600 "$ADMIN_KEY_FILE"
+  chmod 600 "$CERT_KEY_FILE"
 
-  body="$(node -e 'process.stdout.write(JSON.stringify({ csr: require("node:fs").readFileSync(process.argv[1], "utf8"), validity_days: Number(process.argv[2]) }))' "$ADMIN_CSR_FILE" "$days")"
+  body="$(node -e 'process.stdout.write(JSON.stringify({ csr: require("node:fs").readFileSync(process.argv[1], "utf8"), validity_days: Number(process.argv[2]) }))' "$CERT_CSR_FILE" "$days")"
   cf_change ssl client-certificates create --zone "$(zone_ref)" --body "$body"
   json_assign "$CF_OUT" \
     certificate='(d && d.result && d.success !== undefined ? d.result : d)?.certificate ?? ""' \
@@ -212,11 +228,44 @@ issue_client_certificate() {
     die 'Cloudflare の応答から、発行された証明書を読めませんでした。' \
       'ダッシュボードの SSL/TLS > Client Certificates で、証明書が発行されているかを確かめてください。'
   fi
-  printf '%s\n' "$certificate" >"$ADMIN_CERT_FILE"
-  chmod 600 "$ADMIN_CERT_FILE"
-  state_set mtls.certificateId "$id"
-  state_set mtls.expiresOn "$expires"
-  changed "クライアント証明書（発行。ID は ${id}、期限は ${expires:-不明}）"
+  printf '%s\n' "$certificate" >"$CERT_FILE"
+  chmod 600 "$CERT_FILE"
+  state_set "$CERT_STATE.certificateId" "$id"
+  state_set "$CERT_STATE.expiresOn" "$expires"
+  changed "${CERT_OWNER}のクライアント証明書（発行。ID は ${id}、期限は ${expires:-不明}）"
+}
+
+# ensure_client_certificate <クライアント ID> <発行し直す指定の変数名>
+#   選んである証明書がなければ発行します。発行し直したときは、前の証明書の ID を PREVIOUS_CERT_ID に入れます。
+PREVIOUS_CERT_ID=''
+ensure_client_certificate() {
+  local client_id="$1" renew_name="$2"
+  PREVIOUS_CERT_ID=''
+  if [[ "${!renew_name:-}" == 1 ]]; then
+    note "$renew_name=1 が指定されたので、${CERT_OWNER}の新しいクライアント証明書を発行します。"
+    PREVIOUS_CERT_ID="$(state_get "$CERT_STATE.certificateId")"
+    issue_client_certificate "$client_id"
+  elif [[ -f "$CERT_KEY_FILE" && -f "$CERT_FILE" ]] && certificate_is_active; then
+    kept "${CERT_OWNER}のクライアント証明書（ID は $(state_get "$CERT_STATE.certificateId")、期限は $(state_get "$CERT_STATE.expiresOn")）"
+  elif [[ -f "$CERT_KEY_FILE" && -f "$CERT_FILE" && -n "$(state_get "$CERT_STATE.certificateId")" ]]; then
+    # 証明書が失効しているか、期限が切れています。運用担当者が失効させたのかもしれないので、勝手には作り直しません。
+    attention "記録してある${CERT_OWNER}のクライアント証明書が、有効ではありません（状態: ${CERT_STATUS:-不明}）。新しい証明書を発行するときは、$renew_name=1 を付けて mtls の手順を実行してください。"
+  else
+    issue_client_certificate "$client_id"
+  fi
+}
+
+# 証明書を発行し直したときに、前の証明書の扱いを案内します。
+explain_previous_certificate() {
+  local current_id
+  current_id="$(state_get "$CERT_STATE.certificateId")"
+  if [[ $DRY_RUN -eq 0 && -n "$PREVIOUS_CERT_ID" && "$PREVIOUS_CERT_ID" != "$current_id" ]]; then
+    note "${CERT_OWNER}のクライアントの登録は、新しい証明書に切り替わりました。前の証明書（ID は $PREVIOUS_CERT_ID）では、新しいトークンを受け取れません。"
+    note "${CERT_OWNER}の鍵と証明書を、新しいものに入れ替えてください。"
+    note '前の証明書は、Cloudflare ではまだ有効です。入れ替えが済んだら、次のコマンドで失効させてください。'
+    note "  $(quote_args "$CF_BIN") ssl client-certificates delete $PREVIOUS_CERT_ID --zone $ZONE"
+    attention "${CERT_OWNER}の前のクライアント証明書（ID は $PREVIOUS_CERT_ID）を、まだ失効させていません。${CERT_OWNER}の入れ替えが済んだら、失効させてください。"
+  fi
 }
 
 # 証明書を求めるホスト名を、ゾーンの mTLS の設定に足します。
@@ -245,56 +294,69 @@ step_mtls() {
   resolve_zone_id
   find_auth_db
 
-  local admin_id previous_id='' current_id
+  local admin_id app_id uris
   admin_id="${RAG_ADMIN_CLIENT_ID:-$PREFIX-admin}"
-  ADMIN_KEY_FILE="$STATE_DIR/admin-client.key"
-  ADMIN_CSR_FILE="$STATE_DIR/admin-client.csr"
-  ADMIN_CERT_FILE="$STATE_DIR/admin-client.pem"
+  app_id="${RAG_APP_CLIENT_ID:-$PREFIX-app}"
 
-  # 1. クライアント証明書
-  if [[ "${RAG_RENEW_CLIENT_CERTIFICATE:-}" == 1 ]]; then
-    note 'RAG_RENEW_CLIENT_CERTIFICATE=1 が指定されたので、新しいクライアント証明書を発行します。'
-    previous_id="$(state_get mtls.certificateId)"
-    issue_client_certificate "$admin_id"
-  elif [[ -f "$ADMIN_KEY_FILE" && -f "$ADMIN_CERT_FILE" ]] && certificate_is_active; then
-    kept "クライアント証明書（ID は $(state_get mtls.certificateId)、期限は $(state_get mtls.expiresOn)）"
-  elif [[ -f "$ADMIN_KEY_FILE" && -f "$ADMIN_CERT_FILE" && -n "$(state_get mtls.certificateId)" ]]; then
-    # 証明書が失効しているか、期限が切れています。運用担当者が失効させたのかもしれないので、勝手には作り直しません。
-    attention "記録してあるクライアント証明書が、有効ではありません（状態: ${CERT_STATUS:-不明}）。新しい証明書を発行するときは、RAG_RENEW_CLIENT_CERTIFICATE=1 を付けて mtls の手順を実行してください。"
-  else
-    issue_client_certificate "$admin_id"
-  fi
-
-  # 2. 証明書を求めるホスト名
+  # 1. 証明書を求めるホスト名
   enable_mtls_hosts
 
-  # 3. 管理用のサーバーのクライアント。発行した証明書だけで認証できるように、証明書を登録します。
-  if [[ $DRY_RUN -eq 1 && ! -f "$ADMIN_CERT_FILE" ]]; then
+  # 2. 管理用のサーバー。Client Credentials でトークンを受け取ります。発行した証明書だけで認証できるように、証明書を登録します。
+  use_certificate admin
+  ensure_client_certificate "$admin_id" RAG_RENEW_CLIENT_CERTIFICATE
+  if [[ $DRY_RUN -eq 1 && ! -f "$CERT_FILE" ]]; then
     changed "クライアント $admin_id（登録）"
-  elif [[ -f "$ADMIN_CERT_FILE" ]]; then
-    if [[ -z "$AUTH_DB_ID" && $DRY_RUN -eq 0 ]]; then
-      die "認可サーバーの D1 データベース $AUTH_DB が見つかりません。" "先に、次のコマンドでデータベースを作ってください: $SETUP_COMMAND --step d1"
-    fi
-    unset REG_APP_ID REG_MONITOR_ID REG_USER_ID
-    export REG_ADMIN_ID="$admin_id" REG_ADMIN_NAME="$PREFIX の管理用サーバー" REG_ADMIN_CERTIFICATE="$ADMIN_CERT_FILE" REG_KNOWN
+  elif [[ -f "$CERT_FILE" ]]; then
+    require_auth_db
+    unset REG_APP_ID REG_APP_CERTIFICATE REG_MONITOR_ID REG_USER_ID
+    export REG_ADMIN_ID="$admin_id" REG_ADMIN_NAME="$PREFIX の管理用サーバー" REG_ADMIN_CERTIFICATE="$CERT_FILE" REG_KNOWN
     REG_KNOWN="$(known_clients "$admin_id")"
     run_register
     report_clients
     unset REG_ADMIN_ID
   fi
-
-  note "クライアント証明書: $ADMIN_CERT_FILE"
-  note "秘密鍵: $ADMIN_KEY_FILE"
+  note "クライアント証明書: $CERT_FILE"
+  note "秘密鍵: $CERT_KEY_FILE"
   note '秘密鍵は、管理用のサーバーに安全な方法で移してください。Cloudflare には送っていないので、なくすと取り出せません。'
   note "管理用のサーバーは、$AUTH_MTLS_HOST でトークンを受け取り、$API_MTLS_HOST に質問を送ります。"
+  explain_previous_certificate
 
-  # 証明書を発行し直したときは、前の証明書の扱いを案内します。
-  current_id="$(state_get mtls.certificateId)"
-  if [[ $DRY_RUN -eq 0 && -n "$previous_id" && "$previous_id" != "$current_id" ]]; then
-    note "管理用のクライアントの登録は、新しい証明書に切り替わりました。前の証明書（ID は $previous_id）では、新しいトークンを受け取れません。"
-    note '管理用のサーバーの鍵と証明書を、新しいものに入れ替えてください。'
-    note '前の証明書は、Cloudflare ではまだ有効です。入れ替えが済んだら、次のコマンドで失効させてください。'
-    note "  $(quote_args "$CF_BIN") ssl client-certificates delete $previous_id --zone $ZONE"
-    attention "前のクライアント証明書（ID は $previous_id）を、まだ失効させていません。管理用のサーバーの入れ替えが済んだら、失効させてください。"
+  # 3. アプリのサーバー。利用者がログインする認可コードフローのトークンを、証明書に結び付けます（RAG_APP_SENDER=mtls のときだけ）。
+  if [[ "$APP_SENDER" != mtls ]]; then return 0; fi
+  uris="$(setting RAG_APP_REDIRECT_URIS)"
+  if [[ -z "$uris" ]]; then
+    skipped 'アプリのクライアントの登録（リダイレクト URI が設定されていません）'
+    note "RAG_APP_REDIRECT_URIS を $ENV_FILE に書いてから、次のコマンドを実行します。"
+    note "  $SETUP_COMMAND --step mtls"
+    return 0
+  fi
+  valid_redirect_uris "$uris" || die "RAG_APP_REDIRECT_URIS の値を、リダイレクト URI として読めません: $uris" \
+    'https:// で始まる URL を、コンマで区切って書いてください。手元の開発用には http://localhost も使えます。'
+  use_certificate app
+  ensure_client_certificate "$app_id" RAG_RENEW_APP_CLIENT_CERTIFICATE
+  if [[ $DRY_RUN -eq 1 && ! -f "$CERT_FILE" ]]; then
+    changed "クライアント $app_id（登録）"
+  elif [[ -f "$CERT_FILE" ]]; then
+    require_auth_db
+    unset REG_ADMIN_ID REG_MONITOR_ID REG_USER_ID
+    export REG_APP_ID="$app_id" REG_APP_NAME="$PREFIX のアプリ" REG_APP_REDIRECT_URIS="$uris" REG_APP_CERTIFICATE="$CERT_FILE" REG_KNOWN
+    REG_KNOWN="$(known_clients "$app_id")"
+    run_register
+    report_clients
+    unset REG_APP_ID REG_APP_CERTIFICATE
+  fi
+  note "アプリのクライアント ID: $app_id（クライアント証明書で認証します。PKCE も使います）"
+  note "クライアント証明書: $CERT_FILE"
+  note "秘密鍵: $CERT_KEY_FILE"
+  note '秘密鍵は、アプリのサーバーに安全な方法で移してください。Cloudflare には送っていないので、なくすと取り出せません。'
+  note "利用者のログインと同意は、ブラウザーが $AUTH_HOST で行います。"
+  note "アプリのサーバーは、$AUTH_MTLS_HOST で認可コードをトークンに交換し、$API_MTLS_HOST に質問を送ります。audience には $API_AUDIENCE を指定します。"
+  explain_previous_certificate
+}
+
+# 認可サーバーの D1 が見つからないときは、作り方を示して止まります。
+require_auth_db() {
+  if [[ -z "$AUTH_DB_ID" && $DRY_RUN -eq 0 ]]; then
+    die "認可サーバーの D1 データベース $AUTH_DB が見つかりません。" "先に、次のコマンドでデータベースを作ってください: $SETUP_COMMAND --step d1"
   fi
 }

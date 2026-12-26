@@ -30,7 +30,6 @@ STEPS=(
   'prereq|必要なコマンドを確かめる'
   'settings|設定を確かめる'
   'signin|Cloudflare にサインインしているかを確かめる'
-  'plan|Workers Paid を契約しているかを確かめる'
   'zone|ゾーンが有効かを確かめる'
   'd1|D1 データベースを作り、テーブルを作る'
   'queues|Queue を作る'
@@ -54,7 +53,7 @@ STEPS=(
 BASE_STEPS=(prereq settings signin)
 
 # --done で指定できる手作業の ID です。スクリプトから確かめられない手作業だけを並べています。
-DONE_IDS=(workers-paid r2-lock r2-lifecycle alert-email spend-alert budget-alert)
+DONE_IDS=(r2-lock r2-lifecycle alert-email spend-alert budget-alert)
 
 usage() {
   cat <<'USAGE'
