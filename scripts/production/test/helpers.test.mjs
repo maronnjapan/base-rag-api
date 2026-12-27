@@ -97,6 +97,10 @@ test('WAF のルール: レート制限は、10 秒に 50 回を超えたら 10 
   assert.deepEqual(rule.ratelimit, { characteristics: ['cf.colo.id', 'ip.src'], period: 10, requests_per_period: 50, mitigation_timeout: 10 })
   // Free プランの式で使える項目は、パスだけです。
   assert.ok(!rule.expression.includes('http.host'))
+  // この構成が応答するすべてのパスを数えます。認可サーバーのパスは、カスタムルールが通すパスと同じです。
+  const authPaths = customRules(STACK).find(candidate => candidate.ref.endsWith('auth_paths')).expression.match(/not http\.request\.uri\.path in \{([^}]+)\}/)[1]
+  assert.equal(rule.expression, `(http.request.uri.path in {${authPaths} "/rag"})`)
+  assert.equal(authPaths.split(' ').length, 10)
   assert.match(emergencyRule(STACK).expression, /api\.example\.test.*auth\.example\.test/)
 })
 

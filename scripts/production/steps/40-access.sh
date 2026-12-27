@@ -404,7 +404,7 @@ step_rate_limit() {
   if [[ "$creates" != 0 && "$others" -ge $FREE_RATE_LIMIT_RULES ]]; then
     manual_step rate-limit later rate_limit_rule_exists 'レート制限ルールを置けるように、今のルールを整理する' \
       "同じ IP アドレスからの大量のリクエストを、Worker に届く前に減らすルールを置きます。
-対象は /login、/token、/rag の 3 つのパスで、10 秒に 50 回を超えると 10 秒のあいだ拒否します。" \
+対象は、この構成が応答するすべてのパス（認可サーバーのパスと /rag）です。合わせて 10 秒に 50 回を超えると、10 秒のあいだ拒否します。" \
       "ゾーン $ZONE には、すでに別のレート制限ルールが ${others} 件あります。
 Free プランのゾーンに置けるレート制限ルールは ${FREE_RATE_LIMIT_RULES} 件までです（https://developers.cloudflare.com/waf/rate-limiting-rules/）。
 今のルールを消してよいかどうかは、スクリプトでは決められません。" \
@@ -420,5 +420,5 @@ Free プランのゾーンに置けるレート制限ルールは ${FREE_RATE_LI
 
   apply_rules "$RATE_LIMIT_PHASE" 'default'
   confirm_rules ratelimit "$RATE_LIMIT_PHASE"
-  note 'このルールは、式にホスト名を書けません。同じゾーンにあるほかのサイトの /login、/token、/rag にも適用されます。'
+  note 'このルールは、式にホスト名を書けません。同じゾーンにあるほかのサイトの同じパス（/login、/token、/rag など）にも適用されます。'
 }

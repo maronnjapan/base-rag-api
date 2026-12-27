@@ -29,8 +29,11 @@ const AUTH_PATHS = [
 const AUTH_MTLS_POST_PATHS = ['/token', '/revoke', '/par', '/userinfo']
 /** 同じホストで、GET にも応答するパスです。 */
 const AUTH_MTLS_GET_PATH = '/userinfo'
-/** 1 つの IP アドレスからの回数を数えるパスです。Free プランの式で使える項目は、パスだけです。 */
-const RATE_LIMITED_PATHS = ['/login', '/token', '/rag']
+/**
+ * 1 つの IP アドレスからの回数を数えるパスです。この構成が応答するすべてのパスを数えます。
+ * Free プランの式で使える項目はパスだけで、ホスト名を書けません。そのため、対象はパスの一覧で決めます。
+ */
+const RATE_LIMITED_PATHS = [...AUTH_PATHS, '/rag']
 
 /** Free プランのゾーンに置けるカスタムルールの数です。 */
 export const FREE_CUSTOM_RULE_LIMIT = 5
