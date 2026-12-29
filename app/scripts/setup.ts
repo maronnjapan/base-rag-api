@@ -127,13 +127,13 @@ async function accepted(url: string, headers: Record<string, string>) {
 /** 回答の処理が使う API キーをそろえ、.dev.vars に書く。 */
 async function prepareKeys() {
   const keys = [{
-    name: 'AI_GATEWAY_API_KEY',
-    show: () => guide('Vercel AI Gateway の API キー', ['検索先の Index の選択と、資料で答えられるかの判定に使う AI モデル（Jev）を呼び出します。'], 'https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys', [
-      'Vercel にログインします。アカウントが無いときは、ここで作ります。',
-      'AI Gateway の API Keys のページで、キーを作って名前を付けます。',
-      '表示されたキーをコピーします。あとからは表示できません。',
+    name: 'TYPESAFE_API_KEY',
+    show: () => guide('TypeSafe AI の API キー', ['検索先の Index の選択と、資料で答えられるかの判定に使う AI モデル（Jev）を呼び出します。'], 'https://console.typesafe.ai/keys', [
+      'TypeSafe のコンソールにログインします。アカウントが無いときは、ここで作ります。',
+      'API キーのページで、キーを作ります。',
+      '表示されたキーをコピーします。',
     ]),
-    accepted: (key: string) => accepted('https://ai-gateway.vercel.sh/v1/credits', { Authorization: `Bearer ${key}` }),
+    accepted: (key: string) => accepted('https://api.typesafe.ai/v1/models', { Authorization: `Bearer ${key}` }),
   }, ...(config.llm.mode === 'cloudflare' ? [] : [{
     name: 'ANTHROPIC_API_KEY',
     show: () => guide('Anthropic の API キー', [`回答の文を生成する Claude（${config.llm.claude}）を呼び出します。`, '使わないときは、rag.config.ts の llm.mode を cloudflare にすると、このキーは要らなくなります。'], 'https://platform.claude.com/keys/api-keys', [
@@ -204,8 +204,8 @@ async function deploy() {
   const cleanup = () => rmSync(dir, { recursive: true, force: true })
   process.once('exit', cleanup)
   try {
-    const { AI_GATEWAY_API_KEY, ANTHROPIC_API_KEY, RAG_API_KEY } = readEnvFile(devVarsFile)
-    const values = Object.entries({ AI_GATEWAY_API_KEY, ANTHROPIC_API_KEY, RAG_API_KEY }).filter(([, value]) => value)
+    const { TYPESAFE_API_KEY, ANTHROPIC_API_KEY, RAG_API_KEY } = readEnvFile(devVarsFile)
+    const values = Object.entries({ TYPESAFE_API_KEY, ANTHROPIC_API_KEY, RAG_API_KEY }).filter(([, value]) => value)
     // JSON で渡す。`変数名=値` の形では、値の中の $ が環境変数として展開される。
     writeFileSync(secrets, JSON.stringify(Object.fromEntries(values)), { mode: 0o600 })
     await untilDone(() => wrangler(['deploy', '--secrets-file', secrets], 'inherit', { WRANGLER_OUTPUT_FILE_PATH: output }), 'デプロイが失敗しました。',
@@ -266,7 +266,7 @@ async function main() {
     heading()
     if (url) {
       await untilDone(() => askDeployed(url!), '質問に回答できませんでした。',
-        'Vercel AI Gateway の残高（AI Gateway Credits）と、Anthropic の残高が足りているかを確かめてください。',
+        'TypeSafe AI と Anthropic のコンソールで、残高と利用の上限が足りているかを確かめてください。',
         '失敗の理由は、別の端末で pnpm exec wrangler tail を実行すると表示されます。')
     } else note('公開された URL を読み取れなかったので、質問を送りませんでした。URL は、上の Wrangler の表示で確かめてください。')
   }

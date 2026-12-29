@@ -30,39 +30,39 @@ function workspace(t: TestContext, state: object = {}) {
   writeFileSync(join(sample, 'README.md'), '# Sample\n\nInstall it.')
   writeFileSync(join(sample, 'index.ts'), Array.from({ length: 20 }, (_, i) => `export const value${i} = ${i}`).join('\n'))
   writeFileSync(join(fake, 'state.json'), JSON.stringify(state))
-  const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(CLOUDFLARE_|CF_|WORKERS_AI_|AI_GATEWAY_|ANTHROPIC_|NODE_|RAG_)/.test(name)))
+  const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(CLOUDFLARE_|CF_|WORKERS_AI_|TYPESAFE_|ANTHROPIC_|NODE_|RAG_)/.test(name)))
   const env = { ...inherited, PATH: `${bin}:${process.env.PATH}`, FAKE_DIR: fake, NODE_OPTIONS: `--import=${join(root, 'app/test/fake/fetch.js')}`, RAG_SETUP_WAIT_SECONDS: '0' }
   const lines = (name: string) => existsSync(join(fake, name)) ? readFileSync(join(fake, name), 'utf8').split('\n').filter(Boolean) : []
   return { copy, sample, setRoot, env, lines, state: () => JSON.parse(readFileSync(join(fake, 'state.json'), 'utf8')), clear: () => ['wrangler.log', 'fetch.log'].forEach(name => rmSync(join(fake, name), { force: true })) }
 }
 
-const KEYS = { AI_GATEWAY_API_KEY: 'vercel-good-key', ANTHROPIC_API_KEY: 'anthropic-good-key' }
+const KEYS = { TYPESAFE_API_KEY: 'typesafe-good-key', ANTHROPIC_API_KEY: 'anthropic-good-key' }
 
 test('setup.sh は、端末で必要な値を受け取りながら、資料の登録からデプロイと応答の確認まで進む', { skip: !hasTerminal && 'util-linux の script がない' }, async t => {
   const { copy, sample, setRoot, env, lines, state, clear } = workspace(t)
   // 収集元のディレクトリを指定していない状態から始める。案内のあとに root を書くと、続きへ進む。
   setRoot('not-found')
   const { status, output, unanswered } = await runInTerminal(['./setup.sh'], {
-    cwd: copy, env, answers: [[/ファイルがありません[\s\S]*root に[\s\S]*Enter キーを押してください/, () => { setRoot(sample); return '' }], [/AI_GATEWAY_API_KEY（/, 'vercel-bad-key'], [/受け付けられませんでした[\s\S]*AI_GATEWAY_API_KEY（/, KEYS.AI_GATEWAY_API_KEY], [/ANTHROPIC_API_KEY（/, KEYS.ANTHROPIC_API_KEY]],
+    cwd: copy, env, answers: [[/ファイルがありません[\s\S]*root に[\s\S]*Enter キーを押してください/, () => { setRoot(sample); return '' }], [/TYPESAFE_API_KEY（/, 'typesafe-bad-key'], [/受け付けられませんでした[\s\S]*TYPESAFE_API_KEY（/, KEYS.TYPESAFE_API_KEY], [/ANTHROPIC_API_KEY（/, KEYS.ANTHROPIC_API_KEY]],
   })
   assert.equal(status, 0, output)
   assert.deepEqual(unanswered, [])
   assert.match(output, /pnpm install --frozen-lockfile/)
   assert.ok(output.includes(`収集元: ${sample}`) && !existsSync(join(copy, 'not-found')))
-  assert.match(output, /Vercel AI Gateway の API キー[\s\S]*開くページ: https:\/\/vercel\.com\//)
+  assert.match(output, /TypeSafe AI の API キー[\s\S]*開くページ: https:\/\/console\.typesafe\.ai\/keys/)
   assert.match(output, /回答: インストールして使います/)
   assert.match(output, /API の URL: https:\/\/sample-rag\.example\.workers\.dev\/rag/)
 
   const { indexes, upserts, deploys } = state()
   assert.deepEqual(indexes, ['sample-docs', 'sample-source', 'sample-tests'])
   assert.deepEqual(upserts, [['sample-docs', 1], ['sample-source', 20]])
-  assert.deepEqual(deploys.map(({ secrets, mode }: { secrets: string[]; mode: number }) => [secrets, mode]), [[['AI_GATEWAY_API_KEY', 'ANTHROPIC_API_KEY', 'RAG_API_KEY'], 0o600]])
+  assert.deepEqual(deploys.map(({ secrets, mode }: { secrets: string[]; mode: number }) => [secrets, mode]), [[['TYPESAFE_API_KEY', 'ANTHROPIC_API_KEY', 'RAG_API_KEY'], 0o600]])
   // シークレットを書いた一時ファイルは残さず、値を画面と Wrangler の引数に出さない。
   assert.ok(!existsSync(deploys[0].file))
   const saved = readEnvFile(join(copy, '.dev.vars'))
-  assert.equal(saved.AI_GATEWAY_API_KEY, KEYS.AI_GATEWAY_API_KEY)
+  assert.equal(saved.TYPESAFE_API_KEY, KEYS.TYPESAFE_API_KEY)
   assert.equal(statSync(join(copy, '.dev.vars')).mode & 0o777, 0o600)
-  for (const value of ['vercel-bad-key', ...Object.values(saved), 'oauth-token']) assert.ok(!output.includes(value!) && !lines('wrangler.log').join('\n').includes(value!), '秘密の値が表示されている')
+  for (const value of ['typesafe-bad-key', ...Object.values(saved), 'oauth-token']) assert.ok(!output.includes(value!) && !lines('wrangler.log').join('\n').includes(value!), '秘密の値が表示されている')
   assert.equal(JSON.parse(readFileSync(join(copy, 'wrangler.jsonc'), 'utf8')).account_id, 'a'.repeat(32))
   assert.ok(!existsSync(join(copy, 'data/source.ndjson.partial')))
 
@@ -85,7 +85,7 @@ test('setup.sh は、端末でないときに足りない値を示して止ま�
   setRoot(sample)
   const missing = run()
   assert.equal(missing.status, 1)
-  assert.match(missing.stderr, /AI_GATEWAY_API_KEY がないか、使えません/)
+  assert.match(missing.stderr, /TYPESAFE_API_KEY がないか、使えません/)
   const local = run(KEYS, '--no-deploy')
   assert.equal(local.status, 0, local.stdout + local.stderr)
   assert.equal(state().deploys.length, 0)

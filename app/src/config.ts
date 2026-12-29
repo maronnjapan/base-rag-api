@@ -5,7 +5,7 @@ export const CONFIG = {
   embedding: '@cf/baai/bge-m3',
   dimensions: 1024,
   reranker: '@cf/baai/bge-reranker-base',
-  jev: 'typesafe-ai/jev',
+  jev: 'jev-latest',
   topK: 8,
   rerankTopK: 6,
   routeThreshold: 0.40,
@@ -24,7 +24,7 @@ export type Env = {
   AI: Ai
   RAG_INDEXES: Index[]
   RAG_API_KEY?: string
-  AI_GATEWAY_API_KEY: string
+  TYPESAFE_API_KEY: string
   ANTHROPIC_API_KEY?: string
   CF_LLM_MODEL: string
   CLAUDE_MODEL: string

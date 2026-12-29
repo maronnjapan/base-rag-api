@@ -6,7 +6,7 @@ globalThis.fetch = async (url, init = {}) => {
   const { hostname, pathname } = new URL(url), headers = new Headers(init.headers)
   const token = headers.get('Authorization')?.replace('Bearer ', '') ?? headers.get('x-api-key')
   appendFileSync(join(process.env.FAKE_DIR, 'fetch.log'), `${hostname}${pathname}\n`)
-  if (hostname === 'ai-gateway.vercel.sh') return new Response('{}', { status: token === 'vercel-good-key' ? 200 : 401 })
+  if (hostname === 'api.typesafe.ai') return new Response('{}', { status: token === 'typesafe-good-key' ? 200 : 401 })
   if (hostname === 'api.anthropic.com') return new Response('{}', { status: token === 'anthropic-good-key' ? 200 : 401 })
   if (hostname === 'api.cloudflare.com') {
     if (!['oauth-token', 'manual-token'].includes(token)) return Response.json({ success: false, errors: [{ message: 'Authentication error' }] }, { status: 403 })

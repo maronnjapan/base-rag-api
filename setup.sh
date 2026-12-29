@@ -17,7 +17,7 @@ rag.config.ts の設定で資料を登録し、質問に答える API を Cloudf
   --help        この説明を表示します
 
 端末から実行できないときは、次の環境変数で値を渡します。
-  CLOUDFLARE_API_TOKEN、CLOUDFLARE_ACCOUNT_ID、AI_GATEWAY_API_KEY、ANTHROPIC_API_KEY
+  CLOUDFLARE_API_TOKEN、CLOUDFLARE_ACCOUNT_ID、TYPESAFE_API_KEY、ANTHROPIC_API_KEY
 
 本番用の構成（認証、予算の管理、監査記録、監視）を構築するスクリプトは scripts/production/setup.sh です。
 USAGE

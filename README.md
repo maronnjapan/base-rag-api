@@ -97,8 +97,7 @@ SPEC.md を読んでいなくても、この README の手順は実行できま�
 | Vectorize | Cloudflare のベクトルデータベース | Index を作る場所。ベクトルを保存し、質問のベクトルに近いベクトルを検索する |
 | Workers AI | Cloudflare が提供する、AI モデルを実行するサービス | Embedding、Rerank、回答の文の生成 |
 | Wrangler | Cloudflare のコマンドラインツール | Index の作成、ベクトルの保存、手元のマシンでの Worker の起動、Worker の**デプロイ**（Worker を Cloudflare のサーバーに配置して、リクエストを受け取れる状態にすること） |
-| Jev | 事業者の TypeSafe AI が提供する、判定用の AI モデル。問いと、判断の材料になるデータを渡すと、問いに対する確率か選択肢を返す。文章は生成しない | 回答の処理の 1 の判定と、5 の判定 |
-| Vercel AI Gateway | 事業者の Vercel が提供するサービス。複数の事業者の AI モデルを、1 つの API から呼び出せる | Jev の呼び出し |
+| Jev | 事業者の TypeSafe AI が API で提供する、判定用の AI モデル。問いと、判断の材料になるデータを渡すと、問いに対する確率か選択肢を返す。文章は生成しない | 回答の処理の 1 の判定と、5 の判定 |
 | Claude | 事業者の Anthropic が提供する LLM | 回答の文の生成。同梱の設定では、難易度が高いと判定した質問に使い、それ以外の質問には Workers AI の LLM を使う |
 | Hono | Web フレームワーク（HTTP リクエストを処理するプログラムを書くためのライブラリ） | Worker での HTTP リクエストの処理 |
 
@@ -125,7 +124,7 @@ SPEC が Hono のリポジトリを例に使っているので、同梱の設定
 | Git | このリポジトリの取得。同梱の設定のまま試すときは、Hono のリポジトリの取得にも使う |
 | Bash | セットアップのスクリプト `setup.sh` の実行。Windows では、WSL（Windows の中で Linux を動かす機能）か Git Bash（Git for Windows に付属する Bash）を使う |
 | Cloudflare のアカウント | Cloudflare Workers、Vectorize、Workers AI の利用。SPEC §10 は、Workers Paid プラン（Cloudflare Workers の有料プラン）を契約済みであることを前提にしている。無料プランで動くかは確かめていない |
-| Vercel AI Gateway の API キー | Jev の呼び出し。作り方は、`setup.sh` が入力を求めるときに表示する |
+| TypeSafe AI の API キー | Jev の呼び出し。作り方は、`setup.sh` が入力を求めるときに表示する |
 | Anthropic の API キー | Claude の呼び出し。作り方は、`setup.sh` が入力を求めるときに表示する。回答の文を常に Workers AI の LLM で生成する設定にしたときは要らない |
 
 ## 設定ファイル rag.config.ts の項目
@@ -224,7 +223,7 @@ git clone https://github.com/honojs/hono.git repositories/hono
 | 1 | Wrangler が Cloudflare にログインしているかを調べ、ログインしていなければ `wrangler login` を実行する。`wrangler login` はブラウザーを開く | 開いたページで、Cloudflare のアカウントの操作を Wrangler に許可する。使えるアカウントが複数あるときは、番号で選ぶ |
 | 2 | `rag.config.ts` の `root` に書いたディレクトリに、ファイルがあることを確かめる | ファイルが無いときは、案内に従って `root` を書き換え、Enter キーを押す |
 | 3 | Wrangler の設定ファイル `wrangler.jsonc` を書き出し、設定にある Index のうち、Vectorize にまだ無いものを作成する | なし |
-| 4 | Worker に渡す API キーをそろえ、`.dev.vars` に保存する。入力された API キーは、そのサービスに問い合わせて、受け付けられるかを確かめる | Vercel AI Gateway と Anthropic の API キーを作り、入力する |
+| 4 | Worker に渡す API キーをそろえ、`.dev.vars` に保存する。入力された API キーは、そのサービスに問い合わせて、受け付けられるかを確かめる | TypeSafe AI と Anthropic の API キーを作り、入力する |
 | 5 | ファイルをチャンクに分割し、Workers AI で Embedding する | Wrangler の認証情報で Workers AI を呼び出せないときだけ、Workers AI の API トークンを作り、入力する |
 | 6 | 5 の結果を、Vectorize の各 Index に送る | なし |
 | 7 | `.dev.vars` の API キーと一緒に、Worker をデプロイする | なし |
@@ -266,7 +265,7 @@ Hono のリポジトリでコミット `717dc17`（タグ `v4.13.23`）をチェ
 | --- | --- | --- |
 | `.env` | `WORKERS_AI_ACCOUNT_ID` | Cloudflare のアカウント ID。`setup.sh` が書き込む |
 | `.env` | `WORKERS_AI_API_TOKEN` | Workers AI を呼び出すための Cloudflare の API トークン。API トークンは、Cloudflare の API を呼び出すときに送る秘密の文字列で、実行できる操作がトークンごとに決まっている。処理 5 で入力したときだけ保存する |
-| `.dev.vars` | `AI_GATEWAY_API_KEY` | Vercel AI Gateway の API キー |
+| `.dev.vars` | `TYPESAFE_API_KEY` | TypeSafe AI の API キー |
 | `.dev.vars` | `ANTHROPIC_API_KEY` | Anthropic の API キー。`llm.mode` が `cloudflare` のときは要らない |
 | `.dev.vars` | `RAG_API_KEY` | クライアントが、この実装の API を呼び出すときに送る API キー。Worker は、クライアントが送った値がこの値と一致するリクエストだけを処理する。`setup.sh` がランダムな値を生成する |
 
@@ -284,7 +283,7 @@ CI のように、入力を受け付けない環境では、`setup.sh` は質問
 | --- | --- |
 | `CLOUDFLARE_API_TOKEN` | Wrangler が使う API トークン |
 | `CLOUDFLARE_ACCOUNT_ID` | 使えるアカウントが複数あるときの、アカウント ID |
-| `AI_GATEWAY_API_KEY`、`ANTHROPIC_API_KEY` | API キー |
+| `TYPESAFE_API_KEY`、`ANTHROPIC_API_KEY` | API キー |
 | `WORKERS_AI_API_TOKEN` | `CLOUDFLARE_API_TOKEN` のトークンで Workers AI を呼び出せないときの、API トークン |
 
 ### 3. 手元のマシンで Worker を起動する
@@ -619,11 +618,11 @@ Vectorize の検索が失敗した場合の応答は、「API の呼び出し方
 | --- | --- | --- |
 | 登録の Embedding | Workers AI | チャンクのパスと本文 |
 | 登録の保存 | Vectorize | チャンクの ID、パス、本文、ベクトル、Index 名、収集元のディレクトリの名前、コミットの SHA |
-| 検索する Index の選択 | Jev（Vercel AI Gateway 経由） | 質問、Index 名、`rag.config.ts` の `indexes` に書いた問いの文 |
+| 検索する Index の選択 | Jev（TypeSafe AI の API） | 質問、Index 名、`rag.config.ts` の `indexes` に書いた問いの文 |
 | 質問の Embedding | Workers AI | 質問 |
 | 検索 | Vectorize | 質問のベクトル |
 | Rerank | Workers AI | 質問と、検索で取り出したチャンクのパスと本文 |
-| チャンクだけで質問に答えられるかの判定と、難易度の判定 | Jev（Vercel AI Gateway 経由） | 質問と、Rerank で残したチャンクのパス、本文、Index 名、収集元のディレクトリの名前、コミットの SHA |
+| チャンクだけで質問に答えられるかの判定と、難易度の判定 | Jev（TypeSafe AI の API） | 質問と、Rerank で残したチャンクのパス、本文、Index 名、収集元のディレクトリの名前、コミットの SHA |
 | 回答の文の生成 | Workers AI または Claude（Anthropic の API） | 質問と、Rerank で残したチャンクのパス、本文、Index 名、収集元のディレクトリの名前、コミットの SHA |
 
 機密のファイルを収集元のディレクトリに置くときは、各サービスがデータを利用する条件と保持する条件を確認してください。
@@ -637,7 +636,7 @@ pnpm test
 
 `pnpm check` は、TypeScript の型検査を実行します。
 `pnpm test` は、`app/test/` にあるテストを実行します。
-テストは、Cloudflare、Vercel AI Gateway、Anthropic の API への通信を、決まった応答を返す関数に置き換えて実行します。
+テストは、Cloudflare、TypeSafe AI、Anthropic の API への通信を、決まった応答を返す関数に置き換えて実行します。
 Wrangler はテスト用の偽のコマンドに置き換えます。
 そのため、アカウントや API キーが無くても実行できます。
 

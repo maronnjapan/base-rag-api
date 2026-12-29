@@ -54,7 +54,7 @@ function fixture(vars: Partial<Env> = {}) {
   }
   const env = {
     AI, RAG_INDEXES: [docs, source], DOCS: vectorize('docs', [guide]), SOURCE: vectorize('source', [guide, routes]),
-    RAG_API_KEY: 'test-key', AI_GATEWAY_API_KEY: 'gateway-key', ANTHROPIC_API_KEY: 'anthropic-key',
+    RAG_API_KEY: 'test-key', TYPESAFE_API_KEY: 'typesafe-key', ANTHROPIC_API_KEY: 'anthropic-key',
     CF_LLM_MODEL: '@cf/openai/gpt-oss-20b', CLAUDE_MODEL: 'claude-sonnet-4-6', LLM_MODE: 'auto', ...vars,
   } as unknown as Env
   return { env, searched, runs, models: () => runs.map(run => run.model) }
@@ -87,7 +87,7 @@ async function events(response: Response) {
   })
 }
 
-/** Jev (Vercel AI Gateway) と Anthropic API への fetch を模擬する。route が null なら検索先判定は失敗する。claude は、ストリーミングで返すイベント。 */
+/** Jev (TypeSafe AI の API) と Anthropic API への fetch を模擬する。route が null なら検索先判定は失敗する。claude は、ストリーミングで返すイベント。 */
 function mockServices(t: TestContext, route: Record<string, number> | null, sufficient: number[], complexity = 'medium', claude = claudeEvents) {
   return t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     const body = JSON.parse(String(init.body))
@@ -101,16 +101,19 @@ function mockServices(t: TestContext, route: Record<string, number> | null, suff
         stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 3 },
       })
     }
-    assert.ok(url.endsWith('/decision-model'))
-    assert.equal(new Headers(init.headers).get('ai-model-id'), CONFIG.jev)
+    assert.equal(url, 'https://api.typesafe.ai/v1/systemone')
+    assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer typesafe-key')
+    assert.equal(body.model, CONFIG.jev)
+    assert.equal(body.state.query, query)
     if (body.questions.sufficient) {
       return Response.json({ answers: {
-        sufficient: { type: 'boolean', probability: sufficient.shift() }, complexity: { type: 'choice', choice: complexity },
+        sufficient: { type: 'noul', noul: sufficient.shift() },
+        complexity: { type: 'choice', choice: complexity, probabilities: { low: 0, medium: 0, high: 0, [complexity]: 1 }, confidence: 1 },
       } })
     }
-    if (!route) return Response.json({ error: 'route unavailable' }, { status: 400 })
-    assert.deepEqual(Object.entries(body.questions), [docs, source].map(index => [index.name, { type: 'boolean', instructions: index.instructions }]))
-    return Response.json({ answers: Object.fromEntries(Object.entries(route).map(([name, probability]) => [name, { type: 'boolean', probability }])) })
+    if (!route) return Response.json({ detail: 'route unavailable' }, { status: 400 })
+    assert.deepEqual(Object.entries(body.questions), [docs, source].map(index => [index.name, { type: 'noul', instructions: index.instructions }]))
+    return Response.json({ answers: Object.fromEntries(Object.entries(route).map(([name, probability]) => [name, { type: 'noul', noul: probability }])) })
   })
 }
 

@@ -51,7 +51,7 @@ ID には `repository`、`path`、`text` から計算された SHA-256 ハッシ
 
 ## 回答処理で使われる AI モデル
 
-Cloudflare の Workers AI、Claude を利用できる Anthropic の API、複数社のモデルを呼び出せる Vercel AI Gateway が使われます。
+Cloudflare の Workers AI、Claude を利用できる Anthropic の API、Jev を利用できる TypeSafe AI の API が使われます。
 
 | AI モデル | AI モデルがあるサービス | 用途 |
 | --- | --- | --- |
@@ -59,9 +59,11 @@ Cloudflare の Workers AI、Claude を利用できる Anthropic の API、複数
 | `@cf/baai/bge-reranker-base` | Workers AI | 候補が質問との関連度順に並べ替えられる |
 | `@cf/openai/gpt-oss-20b` | Workers AI | 回答の生成 |
 | `claude-sonnet-4-6` | Anthropic の API | 回答の生成 |
-| `typesafe-ai/jev` | Vercel AI Gateway | 検索先の選択、資料だけで回答できるかの判定、推論の難易度の判定 |
+| `jev-latest` | TypeSafe AI の API | 検索先の選択、資料だけで回答できるかの判定、推論の難易度の判定 |
 
-TypeSafe AI の判定用モデル **Jev**（`typesafe-ai/jev`）に問いと判断材料を渡すと、確率または選択肢が返されます。Jev には文章を生成する機能はありません。
+TypeSafe AI の判定用モデル **Jev** に問いと判断材料を渡すと、確率または選択肢が返されます。Jev には文章を生成する機能はありません。
+
+`jev-latest` は最新の安定版を指す別名です。TypeSafe AI が別名の指す先を変えると、判定に使われるバージョンも変わります。バージョンを固定する場合、開発者は `app/src/config.ts` の `CONFIG.jev` に `jev-1.16.0` のような名前を指定します。指定できる名前は[公式のモデル一覧](https://docs.typesafe.ai/models)で確認できます。
 
 管理者は `llm.cloudflare` と `llm.claude` にモデル名を指定し、`llm.mode` で選び方を決めます。同梱の `auto` では、推論の難易度が高いと Jev で判定された質問には Claude が、それ以外には Workers AI の LLM が選ばれます。
 
@@ -84,7 +86,7 @@ Worker には HTTP リクエストごとに `env` オブジェクトが渡され
 | `CF_LLM_MODEL` | vars | `llm.cloudflare` に指定した Workers AI のモデル名 |
 | `CLAUDE_MODEL` | vars | `llm.claude` に指定した Claude のモデル名 |
 | `RAG_API_KEY` | Secret | クライアントから送られた API キーとの照合に使われる値 |
-| `AI_GATEWAY_API_KEY` | Secret | Jev の呼び出しに使われる Vercel AI Gateway の API キー |
+| `TYPESAFE_API_KEY` | Secret | Jev の呼び出しに使われる TypeSafe AI の API キー |
 | `ANTHROPIC_API_KEY` | Secret | Claude の呼び出しに使われる Anthropic の API キー |
 
 Index 名、プロパティ名、判定用の問いはリクエストごとに `env.RAG_INDEXES` から読み込まれます。Index を追加、削除、改名しても Worker のコードを変える必要はありません。
@@ -251,7 +253,7 @@ export default createApp(dpop)
 
 段階 1 と 5 では、`app/src/jev.ts` の `judge(env, state, questions)` を通して Jev が呼び出されます。Vercel の TypeScript ライブラリ AI SDK の `experimental_decide` には次の値が渡されます。
 
-- モデルは Vercel AI Gateway の `typesafe-ai/jev` です。認証には `env.AI_GATEWAY_API_KEY` が使われます。
+- モデルは `jev-latest` です。AI SDK の `@ai-sdk/typesafe-ai` パッケージを通して、TypeSafe AI の API（`https://api.typesafe.ai/v1/systemone`）が直接呼び出されます。認証には `env.TYPESAFE_API_KEY` が使われます。
 - `state` には判定の材料が入ります。
 - `questions` は問いの名前をキーとし、種類（`type`）と文（`instructions`）を値に持つオブジェクトです。
 
@@ -262,9 +264,11 @@ export default createApp(dpop)
 | `boolean` | 「はい」か「いいえ」で答える | 「はい」の確率（`probability`）が 0〜1 の数値で返される |
 | `choice` | 選択肢ごとに名前と基準（`criteria`）を指定する | 選ばれた名前（`choice`）が返される |
 
-AI SDK 7.1.1 のコードで確認した再試行の条件は次のとおりです。
+`boolean` の問いは TypeSafe AI の API に [`noul`](https://docs.typesafe.ai/primitives/noul) という種類で送られます。応答の `noul` の値が `probability` になります。
 
-- HTTP 408、409、429、500 以上では、最大 2 回再試行されます。`retry-after` ヘッダーがなければ、待ち時間は 1 回目が 2 秒、2 回目が 4 秒です。最後まで失敗すると `experimental_decide` で例外が発生します。
+AI SDK 7.1.1 で確認した再試行の条件は次のとおりです。
+
+- HTTP 408、409、429、500 以上の応答と、応答を受け取る前の切断では、最大 2 回再試行されます。`retry-after` ヘッダーがなければ、待ち時間は 1 回目が 2 秒、2 回目が 4 秒です。最後まで失敗すると `experimental_decide` で例外が発生します。
 - HTTP 400 など、これ以外の失敗では再試行されずに例外が発生します。
 
 ### 1. 検索する Index を選ぶ
@@ -394,7 +398,7 @@ HTTP リクエストの失敗には前述の再試行規則が適用されます
 
 | `CONFIG` のプロパティ | 値 | 意味 |
 | --- | --- | --- |
-| `jev` | `typesafe-ai/jev` | 段階 1 と段階 5 で呼び出す Jev の名前 |
+| `jev` | `jev-latest` | 段階 1 と段階 5 で呼び出す Jev の名前 |
 | `routeThreshold` | 0.40 | 段階 1 で、Index を選ぶ確率の下限 |
 | `embedding` | `@cf/baai/bge-m3` | 段階 2 で呼び出す、Embedding の AI モデルの名前 |
 | `topK` | 8 | 段階 3 で、1 つの Index から取り出す候補の件数の上限 |
@@ -542,7 +546,7 @@ data: {"answer":"Call routes.add [1].","provider":"cloudflare","complexity":"med
 
 ## テストで処理を追う
 
-`app/test/worker.test.ts` では Node.js 上で Worker の応答を確認できます。Cloudflare、Vercel AI Gateway、Anthropic の API への接続は不要です。
+`app/test/worker.test.ts` では Node.js 上で Worker の応答を確認できます。Cloudflare、TypeSafe AI、Anthropic の API への接続は不要です。
 
 - Hono の `request` にリクエストと `env` を渡すため、HTTP サーバーの起動は不要です。
 - `env` の `AI` と Vectorize のバインディングには固定値を返すオブジェクトが使われます。
@@ -608,6 +612,7 @@ Worker について SPEC の例と現行実装を比較します。言語、フ�
 | 例外のログ | 記録されない | `console.error` で記録される | Worker のログで 500 の原因を調べるため |
 | 回答の形式 | 生成後に JSON が一括で返される | `stream` が `true` なら SSE、他は JSON で返される | 生成の途中から回答を受け取れるため |
 | Index 名、バインディング、判定用の問い | `src/config.js`、`src/router.js`、`src/search.js` に記載 | `env.RAG_INDEXES` から読み込まれる | Index の追加・削除時に Worker の変更が不要になるため |
+| Jev の呼び出し | Vercel AI Gateway を経由する | TypeSafe AI の API を直接呼び出す | Vercel のアカウントと API キーを用意せずに Jev を使うため |
 | Embedding のベクトルや Rerank の順位がない場合 | 検査されない | `Embedding failed` または `Rerank failed` という例外が発生する | ログで失敗した段階を特定できるため |
 | Rerank のスコア | 各チャンクに保存される | 保存されない | スコアを使う処理がないため |
 | `LLM_MODE` と難易度による LLM の選択 | `auto` では `low` と `medium` 以外で Claude が選ばれる | `auto` では `high` のときに Claude が選ばれる | Jev の難易度はこの 3 種類だけなので、同じ条件を短く書けるため |
