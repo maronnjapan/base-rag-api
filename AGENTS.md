@@ -71,12 +71,15 @@ python3 .agents/skills/yomiyasu/scripts/yomiyasu_lint.py <ファイルのパス>
 
 | パス | 内容 |
 | --- | --- |
-| `app/` | 開発用の API。共有キーで認証する。リポジトリの直下の `setup.sh` が、`rag.config.ts` の設定で資料を登録し、Worker をデプロイする |
-| `workers/auth`、`workers/api`、`workers/state`、`workers/audit`、`workers/monitor` | 本番用の 5 つの Worker |
+| `setup.sh` | 5 つの Worker と Cloudflare のリソースを構築し、資料を登録するスクリプト。各手順の処理は `scripts/production/steps/` にある |
+| `rag.config.ts` | 登録する資料、検索の件数、判定のしきい値、回答に使うモデルの設定 |
+| `workers/auth`、`workers/api`、`workers/state`、`workers/audit`、`workers/monitor` | 5 つの Worker。質問に回答する処理は `workers/api/src/rag/` にある |
+| `workers/api/scripts/` | 資料を分割し、ベクトルを計算して、登録するデータを作るスクリプト。`setup.sh` が実行する。デプロイしない |
 | `workers/shared/` | 5 つの Worker が共有するコード。Worker の間の呼び出しの形と台帳の上限は `contracts.ts`、Worker とリソースの名前は `stack.ts` にある |
 | `workers/e2e/` | Worker をつないだテスト。デプロイしない |
-| `scripts/production/` | 本番環境を構築するスクリプト（`setup.sh`）、運用の指示を送るスクリプト（`control.sh`）、署名鍵を入れ替えるスクリプト（`rotate-signing-key.sh`） |
+| `scripts/production/` | `setup.sh` の各手順（`steps/`）、運用の指示を送るスクリプト（`control.sh`）、署名鍵を入れ替えるスクリプト（`rotate-signing-key.sh`） |
 | `docs/本番構成/` | 本番用の構成の資料。構成、構築の手順、運用の操作を説明する |
+| `docs/現行実装/` | 資料の登録と質問への回答の処理を、`workers/api` のコードに沿って説明する |
 | `docs/Cloudflare本番設計/` | 本番用の構成のもとにした設計の資料。数値とパスは説明用の例 |
 
 ### 確認のコマンド
@@ -87,29 +90,32 @@ pnpm は `package.json` の `packageManager` に書いてあるバージョン�
 ```sh
 pnpm check
 pnpm test
+pnpm build
 ```
 
-`workers/` を変えたときは次のコマンドも実行します。
-
-```sh
-pnpm check:workers
-pnpm test:workers
-pnpm build:workers
-```
-
-`scripts/production/` を変えたときは次のコマンドも実行します。
-`workers/shared/stack.ts`、Worker の `cloudflare.config.ts`、`workers/state/src/control.ts` を変えたときも実行します。構築スクリプトが、これらのファイルを読むためです。
+`setup.sh` か `scripts/production/` を変えたときは次のコマンドも実行します。
 
 ```sh
 pnpm test:production
 ```
 
+次のファイルを変えたときも、`pnpm test:production` を実行します。`setup.sh` と `scripts/production/` のスクリプトがこれらのファイルを読むか実行するためです。
+
+- `rag.config.ts`
+- `workers/api/scripts/`、`workers/api/src/prices.ts`、`workers/api/src/rag/config.ts`
+- `workers/shared/contracts.ts`、`workers/shared/stack.ts`
+- `workers/state/src/control.ts`
+- `workers/auth/src/oidc-provider/db/`
+- Worker の `cloudflare.config.ts` と `migrations/`
+
 このテストは Cloudflare に接続しません。
 `cf` の代わりに `scripts/production/test/fake-cf.mjs`、`curl` の代わりに `fake-curl.mjs` を使います。
 
+`pnpm build` と `pnpm test:production` は同時に実行しません。どちらも Worker をビルドして、同じフォルダ（`workers/*/.cloudflare/`）に書き込むためです。
+
 ### コードの決まり
 
-- `workers/auth/src/oidc-provider/` は、`maronn-oidc generate` が生成したコードです。書き換えてよいのは次の 3 つのファイルだけです。作り直したときは同じ変更をもう一度加えます。
+- `workers/auth/src/oidc-provider/` は、`maronn-oidc generate` が生成したコードです。書き換えてよいのは次の 3 つのファイルだけです。`pnpm --filter ./workers/auth generate` で作り直すと、この 3 つは上書きされずに残ります。`maronn-oidc` を新しいバージョンにしたときは、別のフォルダに生成した同じ名前のファイルと見比べて、必要な変更を加えます。
   - `db/instance.ts`
   - `features/mtls/request.ts`
   - `features/mtls/certificate.ts`
@@ -122,8 +128,7 @@ pnpm test:production
 次の操作は実際の Cloudflare アカウントの状態を変えるので、人が実行します。AI は実行しません。
 
 - `cf deploy`。`--dry-run` を付けたときは実行してかまいません。
-- リポジトリの直下の `setup.sh`。`--help` を付けたときは実行してかまいません。`pnpm test` は、偽の Wrangler を使うので実行してかまいません。
-- `scripts/production/` の `setup.sh`、`control.sh`、`rotate-signing-key.sh`。`--dry-run`、`--list`、`--help` を付けたときは実行してかまいません。`pnpm test:production` は、偽の `cf` を使うので実行してかまいません。
+- リポジトリの直下の `setup.sh` と、`scripts/production/` の `control.sh`、`rotate-signing-key.sh`。`--dry-run`、`--list`、`--help` を付けたときは実行してかまいません。`pnpm test:production` は、偽の `cf` を使うので実行してかまいません。
 - `cf auth` や `wrangler login` などの、サインインの操作。
 
 Secret の値、`production.env`、`.production/` の中のファイルを、コミット、コメント、会話での回答に含めません。

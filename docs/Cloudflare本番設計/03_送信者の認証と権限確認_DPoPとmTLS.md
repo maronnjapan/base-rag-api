@@ -67,9 +67,9 @@
 | 主体と権限 | `sub`、`client_id`、`jti`、所属先、`scope` に含まれる `rag:query` と参照範囲 |
 | 鍵との対応 | `cnf` に指定方式の指紋だけが含まれる。両方式の指紋がある場合や指紋がない場合は拒否される |
 
-[現行の認可関数](../../app/src/auth.ts)の戻り値は成功時に `true` です。本番用には、検証済みの利用者、クライアント、所属先、認可の識別子、権限、方式、期限を返すように型を変更します。クライアントが任意に付けたヘッダーは利用者の特定に使いません。
+[API Worker の認可関数](../../workers/api/src/authorize.ts)からは、検証済みの利用者、クライアント、所属先、認可の識別子、権限、方式、期限が返されます。クライアントが任意に付けたヘッダーは利用者の特定に使いません。
 
-[workers-oauth-provider v1.4.2 の標準発行処理](https://github.com/cloudflare/workers-oauth-provider/blob/v1.4.2/src/oauth-provider.ts)を設定しただけではこの発行条件はそろいません。[既存の DPoP の例](../現行実装/02_回答処理とAPIのテスト.md#判定を別の方式dpopの検証に変える例)は関数の形を示しています。保守された暗号・認可ライブラリを使い、[OAuth のセキュリティ指針](https://www.rfc-editor.org/rfc/rfc9700)に沿って発行から失効までを試験します。
+[workers-oauth-provider v1.4.2 の標準発行処理](https://github.com/cloudflare/workers-oauth-provider/blob/v1.4.2/src/oauth-provider.ts)を設定しただけではこの発行条件はそろいません。API Worker で確かめられる条件は、現行実装の[送信者の確認](../現行実装/02_回答処理とAPIのテスト.md#送信者の確認)にあります。保守された暗号・認可ライブラリを使い、[OAuth のセキュリティ指針](https://www.rfc-editor.org/rfc/rfc9700)に沿って発行から失効までを試験します。
 
 </details>
 
