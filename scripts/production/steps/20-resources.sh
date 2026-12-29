@@ -3,39 +3,49 @@
 #
 # Worker が使うリソースを作る手順です。D1、Queue、R2、Vectorize、AI Gateway、Turnstile を扱います。
 # どの手順も、先に今の状態を調べ、まだないものだけを作ります。
-# setup.sh が読み込みます。単体では実行しません。
+# 作ったもの、変えたもの、はじめからあったものは、destroy.sh のために記録します（lib.sh の record_made）。
+# setup.sh と destroy.sh が読み込みます。単体では実行しません。
 
 RESOURCE_ID=''       # ensure_named が見つけたか作ったリソースの ID です。--dry-run で作っていないときは空です
 RESOURCE_CREATED=0   # ensure_named が今回の実行で作ったときに 1 になります
 
-# ensure_named <種類の名前> <調べる関数> <リソースの名前> <作った結果から ID を読む式> <作る cf の引数>...
+# ensure_named <記録の種類> <表示名> <調べる関数> <リソースの名前> <作った結果から ID を読む式> <作る cf の引数>...
 #   同じ名前のリソースがあれば、それを使います。なければ作ります。
 ensure_named() {
-  local label="$1" lookup="$2" name="$3" id_expression="$4"
-  shift 4
+  local kind="$1" label="$2" lookup="$3" name="$4" id_expression="$5"
+  shift 5
   RESOURCE_ID=''
   RESOURCE_CREATED=0
   if can_lookup; then RESOURCE_ID="$("$lookup" "$name")"; fi
   if [[ -n "$RESOURCE_ID" ]]; then
+    record_made found "$kind" "$name" "$RESOURCE_ID"
     kept "$label $name"
     return 0
   fi
+  # 作る前に記録します。応答を受け取る前に止まっても、作ったものが記録から漏れないようにするためです。
+  record_made created "$kind" "$name"
   until cf_try_change "$@"; do
-    # 同じ名前のものがすでにあるために、失敗したのかもしれません。もう一度調べて、あればそれを使います。
+    # 失敗という応答でも、作られていることがあります。もう一度調べて、あればそれを使います。
+    # 直前まではなかったので、今回の実行で作ったものとして記録したままにします。
     local create_error="$CF_ERR"
     RESOURCE_ID="$("$lookup" "$name")"
     if [[ -n "$RESOURCE_ID" ]]; then
+      record_made created "$kind" "$name" "$RESOURCE_ID"
       kept "$label $name"
       return 0
     fi
     CF_ERR="$create_error"
     show_cf_failure "$@"
-    ask_retry || exit 1
+    if ! ask_retry; then
+      forget_made "$kind" "$name"
+      exit 1
+    fi
   done
   if [[ $DRY_RUN -eq 0 ]]; then
     RESOURCE_ID="$(json_query "$CF_OUT" "$id_expression")"
     if [[ -z "$RESOURCE_ID" ]]; then RESOURCE_ID="$("$lookup" "$name")"; fi
     [[ -n "$RESOURCE_ID" ]] || die "作った $label $name の ID を読めませんでした。"
+    record_made created "$kind" "$name" "$RESOURCE_ID"
   fi
   RESOURCE_CREATED=1
   changed "$label $name（作成）"
@@ -71,17 +81,34 @@ apply_migrations() {
     kept "D1 データベース $name のテーブル（移行ファイルは適用済み）"
     return 0
   fi
+  remember_tables "$name" "$id"
   cf_change d1 migrations apply "$id" --dir "$dir"
   changed "D1 データベース $name のテーブル（移行ファイルを適用）"
 }
 
+# list_tables <データベースの ID>: データベースにあるテーブルの名前を、JSON の配列で TABLES_JSON に入れます。
+#   SQLite と D1 が内部で使うテーブルは除きます。
+TABLES_JSON='[]'
+list_tables() {
+  cf_must_read d1 query "$1" --body $'{"sql":"SELECT name FROM sqlite_master WHERE type = \'table\' ORDER BY name"}'
+  TABLES_JSON="$(json_query "$CF_OUT" 'JSON.stringify((rows[0]?.results ?? []).map(row => row.name).filter(name => !/^(sqlite_|_cf_)/.test(name)))')"
+}
+
+# remember_tables <データベースの名前> <ID>
+#   はじめからあったデータベースでは、今あるテーブルの名前を記録します。destroy.sh が、データベースを残して、足したテーブルだけを消すためです。
+remember_tables() {
+  [[ "$(made_origin d1 "$1")" == found ]] || return 0
+  list_tables "$2"
+  record_made changed d1 "$1" "$2" "{\"tables\":$TABLES_JSON}"
+}
+
 step_d1() {
-  ensure_named 'D1 データベース' lookup_d1_id "$AUTH_DB" 'd?.uuid ?? d?.id' d1 create --name "$AUTH_DB"
+  ensure_named d1 'D1 データベース' lookup_d1_id "$AUTH_DB" 'd?.uuid ?? d?.id' d1 create --name "$AUTH_DB"
   remember_id d1.auth
   apply_migrations "$AUTH_DB" "$RESOURCE_ID" "$WORKERS_DIR/auth/migrations"
 
   # 監査用のデータベースは、Audit Worker と Monitor Worker が共用します。テーブルは、Audit Worker の移行ファイルで作ります。
-  ensure_named 'D1 データベース' lookup_d1_id "$AUDIT_DB" 'd?.uuid ?? d?.id' d1 create --name "$AUDIT_DB"
+  ensure_named d1 'D1 データベース' lookup_d1_id "$AUDIT_DB" 'd?.uuid ?? d?.id' d1 create --name "$AUDIT_DB"
   remember_id d1.audit
   apply_migrations "$AUDIT_DB" "$RESOURCE_ID" "$WORKERS_DIR/audit/migrations"
 }
@@ -92,11 +119,11 @@ step_d1() {
 
 step_queues() {
   # 監査記録を送る Queue、保存できなかった記録を受ける Queue、運用の指示を送る Queue です。
-  ensure_named 'Queue' lookup_queue_id "$AUDIT_QUEUE" 'd?.queue_id' queues create --queue-name "$AUDIT_QUEUE"
+  ensure_named queue 'Queue' lookup_queue_id "$AUDIT_QUEUE" 'd?.queue_id' queues create --queue-name "$AUDIT_QUEUE"
   remember_id queue.audit
-  ensure_named 'Queue' lookup_queue_id "$AUDIT_DLQ" 'd?.queue_id' queues create --queue-name "$AUDIT_DLQ"
+  ensure_named queue 'Queue' lookup_queue_id "$AUDIT_DLQ" 'd?.queue_id' queues create --queue-name "$AUDIT_DLQ"
   remember_id queue.auditDlq
-  ensure_named 'Queue' lookup_queue_id "$CONTROL_QUEUE" 'd?.queue_id' queues create --queue-name "$CONTROL_QUEUE"
+  ensure_named queue 'Queue' lookup_queue_id "$CONTROL_QUEUE" 'd?.queue_id' queues create --queue-name "$CONTROL_QUEUE"
   remember_id queue.control
 }
 
@@ -115,7 +142,9 @@ lookup_bucket() {
 }
 
 # bucket_rule_plan <lock|lifecycle> <ルールの ID> <秒数>: 今の設定と比べた結果を BUCKET_PLAN に入れます。
+#   同じ ID のルールがすでにあれば、その内容を BUCKET_RULE_BEFORE に入れます。
 BUCKET_PLAN=''
+BUCKET_RULE_BEFORE=''
 bucket_rule_plan() {
   local kind="$1" current=''
   local group=locks
@@ -125,6 +154,7 @@ bucket_rule_plan() {
     current="$CF_OUT"
   fi
   BUCKET_PLAN="$(printf '%s' "$current" | node "$HELPERS_DIR/bucket-rules.mjs" "$kind" "$2" "$3")" || die 'バケットのルールを組み立てられませんでした。'
+  BUCKET_RULE_BEFORE="$(json_query "$current" "d?.rules?.find(rule => rule.id === $(js_string "$2"))")"
 }
 
 # ensure_bucket_rule <lock|lifecycle> <表示名> <ルールの ID> <日数>
@@ -138,8 +168,10 @@ ensure_bucket_rule() {
     kept "$label"
     return 0
   fi
-  local body
+  local body record="$AUDIT_BUCKET/$kind/$rule_id"
   body="$(json_query "$BUCKET_PLAN" 'd.body')"
+  # はじめからあったバケットを使うときに、destroy.sh がこのルールだけを外せるように記録します。
+  if [[ -z "$BUCKET_RULE_BEFORE" ]]; then record_made created bucket-rule "$record"; else record_made changed bucket-rule "$record" '' "$BUCKET_RULE_BEFORE"; fi
   # ルールの一覧をまるごと置き換える操作なので、端末でない実行では --force が必要です。ほかのルールは、本文に入れて残します。
   if cf_try_change r2 buckets "$group" replace "$AUDIT_BUCKET" --force --body "$body"; then
     if [[ $DRY_RUN -eq 0 ]]; then
@@ -197,7 +229,7 @@ R2 は、アカウントで 1 回だけ、利用の申し込み（R2 subscriptio
 
 step_r2() {
   ensure_r2_enabled
-  ensure_named 'R2 バケット' lookup_bucket "$AUDIT_BUCKET" 'd?.name' r2 buckets create --name "$AUDIT_BUCKET"
+  ensure_named bucket 'R2 バケット' lookup_bucket "$AUDIT_BUCKET" 'd?.name' r2 buckets create --name "$AUDIT_BUCKET"
   # バケットは、名前がそのまま ID です。--dry-run でまだ作っていないときは、ルールを「まだない」ものとして表示します。
   ensure_bucket_rule lock "監査記録を ${AUDIT_RETAIN_DAYS} 日のあいだ消せなくするルール（Bucket Lock）" "$AUDIT_BUCKET-retain-${AUDIT_RETAIN_DAYS}d" "$AUDIT_RETAIN_DAYS"
   ensure_bucket_rule lifecycle "監査記録を ${AUDIT_DELETE_DAYS} 日たったら消すルール（ライフサイクル）" "$AUDIT_BUCKET-delete-${AUDIT_DELETE_DAYS}d" "$AUDIT_DELETE_DAYS"
@@ -250,6 +282,9 @@ create_vector_files() {
   note '  https://developers.cloudflare.com/workers-ai/platform/pricing/'
   while true; do
     status=0
+    # 案内を見て rag.config.ts を書き換えると、作るファイルの名前も変わることがあるので、読み直してから記録します。
+    load_stack
+    record_data_files
     build_vectors build || status=$?
     if [[ $status -eq 0 ]]; then return 0; fi
     [[ $INTERACTIVE -eq 1 ]] || return 1
@@ -266,6 +301,7 @@ create_vector_files() {
       note '  3. Copy API Token で、トークンをコピーします。'
       note '通信のエラーなど、トークンと関係のない原因のときは、直してから何も入力せずに Enter キーを押すと、cf でもう一度試します。'
       guided=1
+      state_set guided.workers-ai-token yes
     fi
     ask_hidden 'Workers AI の API トークン（入力した文字は表示されません。あとで行うときは s）'
     if [[ "$REPLY_TEXT" == s || "$REPLY_TEXT" == S ]]; then return 1; fi
@@ -352,6 +388,36 @@ wait_until_cleared() {
   done
 }
 
+# list_vector_ids <インデックスの名前> <ファイル>: インデックスにあるベクトルの ID を、1 行に 1 つずつ、JSON の文字列でファイルに書きます。
+#   読めなければ 0 以外を返します。失敗したコマンドは、LIST_ARGUMENTS に残ります。
+declare -a LIST_ARGUMENTS=()
+list_vector_ids() {
+  local index="$1" file="$2" cursor=''
+  : >"$file"
+  while true; do
+    LIST_ARGUMENTS=(vectorize vectors list --index-name "$index" --result-count "$CLEAR_PAGE_SIZE")
+    if [[ -n "$cursor" ]]; then LIST_ARGUMENTS+=(--cursor "$cursor"); fi
+    cf_read "${LIST_ARGUMENTS[@]}" || return 1
+    json_query "$CF_OUT" '((d?.result ?? d)?.vectors ?? []).map(({ id }) => `${JSON.stringify(id)}\n`).join("")' >>"$file" || return 1
+    cursor="$(json_query "$CF_OUT" '(d?.result ?? d)?.isTruncated ? (d.result ?? d).nextCursor : ""')" || return 1
+    if [[ -z "$cursor" ]]; then return 0; fi
+  done
+}
+
+# record_added_vectors <インデックスの名前> <NDJSON のファイル>: はじめからあったインデックスに、これから足すベクトルの ID を残します。
+#   インデックスにすでにある ID は除きます。destroy.sh は、残した ID のベクトルだけを消します。
+record_added_vectors() {
+  local index="$1" file="$2" listed="$WORK_TMP/vectors-in-$1.txt" count
+  note "インデックス $index は、はじめからありました。足したベクトルだけをあとで消せるように、今あるベクトルの ID を調べます。"
+  until list_vector_ids "$index" "$listed"; do
+    show_cf_failure "${LIST_ARGUMENTS[@]}"
+    ask_retry || exit 1
+  done
+  count="$(node "$HELPERS_DIR/vectors.mjs" add "$file" "$listed" "$STATE_DIR/added-vectors-$index.json")" || die "足すベクトルの ID を、$STATE_DIR に残せませんでした。"
+  rm -f "$listed"
+  if [[ "$count" -gt 0 ]]; then record_made changed index "$index" '' '{"vectors":"added"}'; fi
+}
+
 # upload_vectors <インデックスの名前> <NDJSON のファイル> <前回と同じファイルでも送信するなら 1>
 upload_vectors() {
   local index="$1" file="$2" force="$3" digest known count=0 batch
@@ -373,6 +439,7 @@ upload_vectors() {
   local -a batches=()
   mapfile -t batches < <(run_ts "$WORKERS_DIR/api/scripts/ndjson-batches.ts" "$file" "$WORK_TMP/vectors-$index" "$VECTOR_BATCH_LINES")
   [[ ${#batches[@]} -gt 0 ]] || die "登録するベクトルがありません: $file"
+  case "$(made_origin index "$index")" in found | changed) record_added_vectors "$index" "$file" ;; esac
   for batch in "${batches[@]}"; do
     cf_change vectorize vectors upsert "$index" --file "$batch"
     count=$((count + 1))
@@ -384,6 +451,25 @@ upload_vectors() {
   else
     changed "ベクトルの登録 $index（${count} 回に分けて送信）"
   fi
+}
+
+# data_file_names: 資料のデータを置くフォルダーと、その中のファイルのパスを、1 行に 1 つずつ出力します。
+#   models.json と .partial は、build-vectors.ts が NDJSON と同じフォルダーに書くファイルです。
+data_file_names() {
+  json_query "$STACK_JSON" "(() => {
+    const files = d.indexes.map(index => index.file)
+    const dirs = [...new Set(files.map(file => file.slice(0, file.lastIndexOf('/'))))]
+    return [...dirs, ...files.flatMap(file => [file, file + '.partial']), ...dirs.map(dir => dir + '/models.json')].join('\\n')
+  })()"
+}
+
+# record_data_files: 資料のデータのうち、まだないファイルを、setup.sh が作るものとして記録します。
+#   destroy.sh が、setup.sh の作ったファイルだけを消すためです。作る途中で止まっても消せるように、作る前に記録します。
+record_data_files() {
+  local file
+  while IFS= read -r file || [[ -n "$file" ]]; do
+    if [[ ! -e "$file" ]]; then record_made created data "${file#"$REPO_ROOT/"}"; fi
+  done < <(data_file_names)
 }
 
 step_vectorize() {
@@ -439,6 +525,7 @@ step_vectorize() {
           'インデックスの次元数と計算方法は、作ったあとでは変えられません。' \
           'RAG_INDEX_GENERATION に新しい値（例: v2）を設定すると、名前の末尾にその値が付いた新しいインデックスを作ります。'
       fi
+      record_made found index "$name"
       kept "Vectorize のインデックス $name"
       # 新しいデータを用意できたときだけ削除します。前回の実行で削除が途中で止まったインデックスも、ここで続けます。
       if [[ $data_ready -eq 1 ]] && { [[ "$clearing" == 1 ]] || in_list "$name" "${reset_names[@]}"; }; then
@@ -448,7 +535,7 @@ step_vectorize() {
       fi
     else
       # メタデータのインデックスは作りません。API は、メタデータで絞り込む検索をしないためです。
-      cf_change vectorize create --name "$name" --index-config-dimensions "$VECTOR_DIMENSIONS" --index-config-metric cosine
+      cf_create index "$name" vectorize create --name "$name" --index-config-dimensions "$VECTOR_DIMENSIONS" --index-config-metric cosine
       changed "Vectorize のインデックス $name（作成）"
       if [[ -n "$clearing" ]]; then state_set "vectorize.$name.clearing" ''; fi
       force=1
@@ -496,13 +583,15 @@ step_ai_gateway() {
   if [[ -z "$found" ]]; then
     # 認証を有効に、キャッシュを無効に、ログの保存を無効にします。レート制限は使いません（0 は無効を表します）。
     body="$(node -e 'console.log(JSON.stringify({ id: process.argv[1], authentication: true, cache_ttl: 0, cache_invalidate_on_update: false, collect_logs: false, rate_limiting_interval: 0, rate_limiting_limit: 0, rate_limiting_technique: "fixed" }))' "$AI_GATEWAY")"
-    cf_change ai-gateway gateways create --body "$body"
+    cf_create gateway "$AI_GATEWAY" ai-gateway gateways create --body "$body"
     changed "AI Gateway $AI_GATEWAY（作成。認証は有効、キャッシュとログの保存は無効）"
   elif json_true "$found" 'd.authentication === true && d.collect_logs === false && !d.cache_ttl'; then
+    record_made found gateway "$AI_GATEWAY"
     kept "AI Gateway $AI_GATEWAY（認証は有効、キャッシュとログの保存は無効）"
   else
     # 3 つの設定だけを直します。レート制限などのほかの設定は、今の値をそのまま送ります。
     body="$(json_query "$found" '({ id: d.id, authentication: true, cache_ttl: 0, collect_logs: false, cache_invalidate_on_update: d.cache_invalidate_on_update ?? false, rate_limiting_interval: d.rate_limiting_interval ?? 0, rate_limiting_limit: d.rate_limiting_limit ?? 0, rate_limiting_technique: d.rate_limiting_technique ?? "fixed" })')"
+    record_made changed gateway "$AI_GATEWAY" '' "$(json_query "$found" 'JSON.stringify({ authentication: d.authentication ?? false, cache_ttl: d.cache_ttl ?? 0, collect_logs: d.collect_logs ?? false })')"
     cf_change ai-gateway gateways update "$AI_GATEWAY" --body "$body"
     changed "AI Gateway $AI_GATEWAY（認証を有効、キャッシュとログの保存を無効に変更）"
   fi
@@ -561,9 +650,13 @@ step_turnstile() {
   fi
 
   if [[ -n "$found" ]]; then
+    # RAG_TURNSTILE_SITE_KEY で別の名前のウィジェットを指定しているときは、その名前で記録します。
+    name="$(json_query "$found" 'd.name')"
     if json_true "$found" "(d.domains ?? []).includes($(js_string "$AUTH_HOST"))"; then
+      record_made found widget "$name" "$site_key"
       kept "Turnstile ウィジェット $name"
     else
+      record_made changed widget "$name" "$site_key" "$(json_query "$found" "JSON.stringify({ added: $(js_string "$AUTH_HOST") })")"
       # ログイン画面のホスト名が変わったので、ウィジェットが使えるホスト名に足します。
       body="$(json_query "$found" "({ name: d.name, mode: d.mode, domains: [...(d.domains ?? []), $(js_string "$AUTH_HOST")] })")"
       cf_change turnstile widgets update "$site_key" --body "$body"
@@ -579,10 +672,11 @@ step_turnstile() {
   else
     # 管理モード（managed）は、必要なときだけ利用者に確認を求めます。配列を含むので、本文は JSON で渡します。
     body="$(node -e 'console.log(JSON.stringify({ name: process.argv[1], domains: [process.argv[2]], mode: "managed" }))' "$name" "$AUTH_HOST")"
-    cf_change turnstile widgets create --body "$body"
+    cf_create widget "$name" turnstile widgets create --body "$body"
     if [[ $DRY_RUN -eq 0 ]]; then
       site_key="$(json_query "$CF_OUT" 'd?.sitekey')"
       [[ -n "$site_key" ]] || die '作った Turnstile ウィジェットのサイトキーを読めませんでした。'
+      record_made created widget "$name" "$site_key"
       save_turnstile_secret "$CF_OUT" || die '作った Turnstile ウィジェットのシークレットを読めませんでした。'
     fi
     changed "Turnstile ウィジェット $name（作成。ホスト名は $AUTH_HOST）"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# リポジトリの直下の setup.sh と、このフォルダーの control.sh、rotate-signing-key.sh が共用する部品です。
+# リポジトリの直下の setup.sh、destroy.sh と、このフォルダーの control.sh、rotate-signing-key.sh が共用する部品です。
 # このファイルは、単体では実行しません。
 #
 # 入っているもの:
@@ -10,6 +10,7 @@
 #   - 設定ファイル（production.env）と、作業の記録（.production/）の読み書き
 #   - JSON の読み取り（jq を使わず、Node.js で読みます）
 #   - cf コマンドの実行（--dry-run のときは、設定を変えるコマンドを表示するだけにします）
+#   - 手順の一覧と、その実行（setup.sh と destroy.sh が使います）
 #
 # 呼び出す側は、先に SCRIPT_DIR（このファイルがあるフォルダーの絶対パス）を決めてから lib_init を呼びます。
 
@@ -30,7 +31,14 @@ if [ -z "${BASH_VERSINFO+set}" ] || ! eval "$BASH_IS_NEW"; then
     if command -v brew >/dev/null 2>&1; then
       printf '新しい bash を入れるために、brew install bash を実行します。Enter キーを押してください（やめるときは Ctrl+C）: ' >&2
       read -r reply || exit 1
-      brew install bash || printf 'brew install bash が失敗しました。上のエラーを確かめてください。\n' >&2
+      # 入れたことを、実行し直したあとのスクリプトに伝えます。destroy.sh が、setup.sh の入れたコマンドを消すために使います。
+      # Homebrew の古い bash がすでにあれば、新しくするだけなので、入れたことにはしません。
+      had_bash="$(brew list --versions bash 2>/dev/null || :)"
+      if brew install bash; then
+        if [ -z "$had_bash" ]; then export RAG_INSTALLED_BASH=1; fi
+      else
+        printf 'brew install bash が失敗しました。上のエラーを確かめてください。\n' >&2
+      fi
     else
       printf 'macOS では、https://brew.sh/ の手順で Homebrew を入れてから、別の端末で brew install bash を実行してください。\n' >&2
       printf '入れ終わったら Enter キーを押してください。続きから進みます（やめるときは Ctrl+C）: ' >&2
@@ -66,6 +74,11 @@ lib_init() {
   CF_BIN="${CF_BIN:-$WORKERS_DIR/auth/node_modules/.bin/cf}"
   CURL_BIN="${CURL_BIN:-curl}"
   SETUP_COMMAND="$(quote_args "$REPO_ROOT/setup.sh")"
+  # 途中で止まったときに案内する、続きから実行するコマンドです。destroy.sh は、自分のコマンドに変えます。
+  RESUME_COMMAND="$SETUP_COMMAND"
+  SCRIPT_NAME="${0##*/}"
+  if [[ "${RAG_INSTALLED_BASH:-}" == 1 ]]; then INSTALLED_TOOLS+=(bash); fi
+  unset RAG_INSTALLED_BASH
 
   # cf が利用状況を送らないようにします。
   export CF_SEND_TELEMETRY=false DO_NOT_TRACK=1
@@ -87,7 +100,7 @@ on_exit() {
     {
       printf '\n「%s」の手順の途中で止まりました。\n' "$CURRENT_STEP"
       printf '上のエラーの原因を直してから、次のコマンドで続きから実行してください。済んでいる手順は、もう一度実行しても変更されません。\n'
-      printf '  %s --from %s\n' "$SETUP_COMMAND" "$CURRENT_STEP"
+      printf '  %s --from %s\n' "$RESUME_COMMAND" "$CURRENT_STEP"
     } >&2
   fi
 }
@@ -232,10 +245,14 @@ wait_for_enter() {
 # 必要なコマンド
 # ------------------------------------------------------------
 
+# 今回の実行で、Homebrew で入れたコマンドです。
+declare -a INSTALLED_TOOLS=()
+
 # ensure_tool <表示名> <確かめる関数> <Homebrew での名前> <入手先> <使いみち>
 #   コマンドがなければ、入れ方を表示します。端末では、入れ終わるのを待って先へ進みます。端末でなければ止まります。
+#   Homebrew に古いものがすでにあって新しくしただけのときは、入れたものとして記録しません。
 ensure_tool() {
-  local label="$1" check="$2" package="$3" page="$4" purpose="$5"
+  local label="$1" check="$2" package="$3" page="$4" purpose="$5" had
   while ! "$check"; do
     if [[ $INTERACTIVE -ne 1 ]]; then
       die "$label が見つからないか、バージョンが古いです。" "$purpose" "入れてから、もう一度実行してください。入手先: $page"
@@ -244,7 +261,12 @@ ensure_tool() {
     say "$label が必要です。見つからないか、バージョンが古いです。"
     note "$purpose"
     if command -v brew >/dev/null 2>&1 && confirm "Homebrew で入れますか（brew install $package）" y; then
-      brew install "$package" || note 'brew install が失敗しました。上のエラーを確かめてください。'
+      had="$(brew list --versions "$package" 2>/dev/null || true)"
+      if brew install "$package"; then
+        if [[ -z "$had" ]]; then INSTALLED_TOOLS+=("$package"); fi
+      else
+        note 'brew install が失敗しました。上のエラーを確かめてください。'
+      fi
       hash -r
       if "$check"; then break; fi
     fi
@@ -327,13 +349,23 @@ setting() {
 }
 
 # save_setting <名前> <値>: 設定を変数に入れ、production.env に書きます。
+#   destroy.sh は、答えをその実行だけで使います。消す作業のために、設定ファイルへ書き足さないようにするためです。
+SAVE_SETTINGS=1
 save_setting() {
-  local name="$1" value="$2"
+  local name="$1" value="$2" before
   printf -v "$name" '%s' "$value"
   export "${name?}"
+  if [[ $SAVE_SETTINGS -eq 0 ]]; then return 0; fi
   if [[ $DRY_RUN -eq 1 ]]; then
     note "--dry-run なので、$name を $ENV_FILE に書き込みません。"
     return 0
+  fi
+  # 変える前の値を記録します。destroy.sh が、setup.sh の書いた設定だけを消すか、元の値に戻すためです。
+  if [[ ! -f "$ENV_FILE" ]]; then record_made created env-file production.env; fi
+  if before="$(node "$HELPERS_DIR/settings.mjs" get "$ENV_FILE" "$name")" && [[ -n "$before" ]]; then
+    if [[ "$before" != "$value" ]]; then record_made changed setting "$name" '' "$(js_string "$before")"; fi
+  else
+    record_made created setting "$name"
   fi
   node "$HELPERS_DIR/settings.mjs" set "$ENV_FILE" "$name" "$value" || die "設定ファイルに書けませんでした: $ENV_FILE"
 }
@@ -346,7 +378,7 @@ stop_for_setting() {
     printf '  設定ファイル %s に次の形で書くか、同じ名前の環境変数で指定してください。\n' "$ENV_FILE"
     printf "    %s='%s'\n" "$name" "$example"
     printf '  書いたら、次のコマンドで続きから実行してください。\n'
-    printf '    %s --from %s\n' "$SETUP_COMMAND" "${CURRENT_STEP:-settings}"
+    printf '    %s --from %s\n' "$RESUME_COMMAND" "${CURRENT_STEP:-settings}"
   } >&2
   exit 2
 }
@@ -366,6 +398,12 @@ state_set() {
   node "$HELPERS_DIR/store.mjs" state-set "$STATE_FILE" "$1" "$2" || die "作業の記録に書けませんでした: $STATE_FILE"
 }
 
+# state_unset <キー>...: 値を消します。末尾を * にすると、それより前が同じキーをすべて消します。
+state_unset() {
+  [[ $DRY_RUN -eq 0 && -f "$STATE_FILE" ]] || return 0
+  node "$HELPERS_DIR/store.mjs" state-unset "$STATE_FILE" "$@" || die "作業の記録に書けませんでした: $STATE_FILE"
+}
+
 secret_has() {
   [[ -f "$SECRETS_FILE" ]] || return 1
   node "$HELPERS_DIR/store.mjs" secret-has "$SECRETS_FILE" "$1"
@@ -376,6 +414,118 @@ secret_temp_file() {
   mkdir -p "$STATE_DIR/tmp"
   chmod 700 "$STATE_DIR" "$STATE_DIR/tmp"
   printf '%s' "$STATE_DIR/tmp/$1.$$.json"
+}
+
+# ------------------------------------------------------------
+# setup.sh が作ったものの記録
+# ------------------------------------------------------------
+#
+# 作ったもの、変えたもの、はじめからあったものを、作業の記録に残します。
+# destroy.sh は、この記録を使って、作ったものを消し、変えたものを元に戻します。記録の決まりは helpers/made.mjs にあります。
+
+# begin_record: setup.sh の最初の実行なら、手元のものの記録を始めます。
+#   Cloudflare のものの記録は、サインインして、操作するアカウントが決まってから始めます（begin_account_record）。
+begin_record() {
+  [[ $DRY_RUN -eq 0 ]] || return 0
+  local complete=no
+  if [[ ! -f "$STATE_FILE" && ! -f "$SECRETS_FILE" ]]; then complete=yes; fi
+  node "$HELPERS_DIR/store.mjs" made-begin "$STATE_FILE" local "$complete" || die "作業の記録に書けませんでした: $STATE_FILE"
+  # destroy.sh を途中まで実行したあとに構築し直すときは、消す作業で済ませた手作業の記録を消します。
+  state_unset 'destroyed.*'
+  record_tools
+}
+
+# begin_account_record: 操作するアカウントで、Cloudflare のものの記録を始めます。
+#   このフォルダーで setup.sh をはじめて使い、setup.sh がデプロイした Worker がまだ 1 つもないときだけ、記録がそろっているものとして始めます。
+#   別のフォルダーから構築した環境や、作業の記録をなくした環境では、見つけたものを setup.sh が作ったのかどうかを決められないためです。
+begin_account_record() {
+  [[ $DRY_RUN -eq 0 && -n "${CLOUDFLARE_ACCOUNT_ID:-}" ]] || return 0
+  local complete worker
+  local -a existing=()
+  if [[ -n "$(node "$HELPERS_DIR/store.mjs" made-complete "$STATE_FILE" "$CLOUDFLARE_ACCOUNT_ID")" ]]; then return 0; fi
+  complete="$(node "$HELPERS_DIR/store.mjs" made-complete "$STATE_FILE" local)"
+  if [[ "$complete" == yes ]]; then
+    list_workers
+    mapfile -t existing < <(json_query "$WORKERS_JSON" "$(js_string "$STATE_WORKER $AUDIT_WORKER $AUTH_WORKER $API_WORKER $MONITOR_WORKER").split(' ').filter(name => d.some(row => row.name === name)).join('\n')")
+    for worker in "${existing[@]}"; do
+      if deployed_by_setup "$worker"; then
+        complete=no
+        break
+      fi
+    done
+  fi
+  node "$HELPERS_DIR/store.mjs" made-begin "$STATE_FILE" "$CLOUDFLARE_ACCOUNT_ID" "${complete:-no}" || die "作業の記録に書けませんでした: $STATE_FILE"
+}
+
+# deployed_by_setup <Worker の名前>: setup.sh がデプロイしたことのある Worker かどうかを返します。
+#   デプロイするときに付けた説明（steps/50-deploy.sh の --message 'setup.sh'）で見分けます。利用者が同じ名前で作った Worker を、消さずに残すためです。
+deployed_by_setup() {
+  cf_must_read workers versions list --worker "$1" --per-page 100
+  json_true "$CF_OUT" 'rows.some(version => version.annotations?.["workers/message"] === "setup.sh")'
+}
+
+# list_workers: アカウントにある Worker の一覧を WORKERS_JSON に入れます。1 回の実行で、問い合わせるのは 1 回だけです。
+WORKERS_JSON=''
+list_workers() {
+  if [[ -n "$WORKERS_JSON" ]]; then return 0; fi
+  cf_must_list 100 workers list
+  WORKERS_JSON="$LIST_JSON"
+}
+
+# Homebrew で入れたコマンドを記録します。
+record_tools() {
+  local tool
+  for tool in "${INSTALLED_TOOLS[@]}"; do record_made created tool "$tool"; done
+}
+
+# record_made <created|changed|found> <種類> <名前> [ID] [変える前の値の JSON]
+#   ゾーンの中に作るものは、名前の先頭に「<ゾーンの名前>/」を付けます。
+record_made() {
+  [[ $DRY_RUN -eq 0 ]] || return 0
+  node "$HELPERS_DIR/store.mjs" made-set "$STATE_FILE" "${CLOUDFLARE_ACCOUNT_ID:-}" "$1" "$2" "$3" "${4:-}" "${5:-}" ||
+    die "作業の記録に書けませんでした: $STATE_FILE"
+}
+
+# made_origin <種類> <名前>: 記録した種類（created、changed、found、kept）を出力します。記録がなければ、何も出力しません。
+made_origin() {
+  [[ -f "$STATE_FILE" ]] || return 0
+  node "$HELPERS_DIR/store.mjs" made-get "$STATE_FILE" "${CLOUDFLARE_ACCOUNT_ID:-}" "$1" "$2"
+}
+
+# forget_made <種類> <名前>: 記録を消します。
+forget_made() {
+  [[ $DRY_RUN -eq 0 && -f "$STATE_FILE" ]] || return 0
+  node "$HELPERS_DIR/store.mjs" made-unset "$STATE_FILE" "${CLOUDFLARE_ACCOUNT_ID:-}" "$1" "$2" || die "作業の記録に書けませんでした: $STATE_FILE"
+}
+
+# cf_create <種類> <記録の名前> <cf の引数>...: Cloudflare に新しく作るコマンドを実行し、作ったものとして記録します。
+#   実行する前に記録します。応答を受け取る前に止まっても、作ったものが記録から漏れないようにするためです。
+#   作れなかったときは、記録を取り消します。利用者があとで同じ名前のものを作っても、setup.sh が作ったものとして扱わないためです。
+cf_create() {
+  local kind="$1" name="$2"
+  shift 2
+  if [[ $DRY_RUN -eq 1 ]]; then
+    cf_change "$@"
+    return 0
+  fi
+  record_made created "$kind" "$name"
+  until cf_exec "$REPO_ROOT" "$@"; do
+    show_cf_failure "$@"
+    if ! ask_retry; then
+      forget_made "$kind" "$name"
+      exit 1
+    fi
+  done
+}
+
+# cf_try_create <種類> <記録の名前> <cf の引数>...: cf_create と同じですが、失敗しても止まらずに 0 以外を返します。
+cf_try_create() {
+  local kind="$1" name="$2"
+  shift 2
+  record_made created "$kind" "$name"
+  if cf_try_change "$@"; then return 0; fi
+  forget_made "$kind" "$name"
+  return 1
 }
 
 # ------------------------------------------------------------
@@ -422,6 +572,24 @@ cf_must_read() {
   until cf_read "$@"; do
     show_cf_failure "$@"
     ask_retry || exit 1
+  done
+}
+
+# cf_must_list <1 回に受け取る件数> <引数>...: 何ページかに分かれた一覧を最後まで読み、1 つの配列にして LIST_JSON に入れます。
+LIST_JSON='[]'
+cf_must_list() {
+  local per_page="$1" page=1 count previous=''
+  shift
+  LIST_JSON='[]'
+  while true; do
+    cf_must_read "$@" --page "$page" --per-page "$per_page"
+    # 前のページと同じ内容が返るときは、ページの指定が働いていません。同じ問い合わせを繰り返さないように、ここで終えます。
+    if [[ "$CF_OUT" == "$previous" ]]; then return 0; fi
+    previous="$CF_OUT"
+    count="$(json_query "$CF_OUT" 'rows.length')"
+    LIST_JSON="$(json_query "[$LIST_JSON,${CF_OUT:-null}]" 'JSON.stringify([...d[0], ...(Array.isArray(d[1]) ? d[1] : d[1]?.result ?? [])])')"
+    if [[ "$count" -lt "$per_page" ]]; then return 0; fi
+    page=$((page + 1))
   done
 }
 
@@ -505,9 +673,10 @@ run_ts() {
   node --disable-warning=ExperimentalWarning "$@"
 }
 
-# 設定から、Worker、ホスト、リソースの名前を求めます。
+# load_stack [--names]: 設定から、Worker、ホスト、リソースの名前を求めます。
+#   --names を付けると、rag.config.ts の内容で API が動くかどうかを確かめません。名前だけが必要な destroy.sh が使います。
 load_stack() {
-  STACK_JSON="$(run_ts "$HELPERS_DIR/stack-info.mjs")" || die '設定から、構成の名前を求められませんでした。' '上に表示された原因を直してから、もう一度実行してください。'
+  STACK_JSON="$(run_ts "$HELPERS_DIR/stack-info.mjs" "$@")" || die '設定から、構成の名前を求められませんでした。' '上に表示された原因を直してから、もう一度実行してください。'
   json_assign "$STACK_JSON" \
     PREFIX=d.prefix ZONE=d.zone MTLS='d.mtls ? "on" : "off"' \
     AUTH_HOST=d.authHost AUTH_MTLS_HOST=d.authMtlsHost API_HOST=d.apiHost API_MTLS_HOST=d.apiMtlsHost \
@@ -565,6 +734,10 @@ known_id() {
 # 手作業の案内
 # ------------------------------------------------------------
 
+# 案内の項目の見出しです。destroy.sh は、消す作業に合う見出しに変えます。
+GUIDE_PURPOSE='何のための設定か'
+GUIDE_REASON='このスクリプトで設定できない理由'
+
 # manual_guide <見出し> <何のための設定か> <設定できない理由> <開くページ> <操作> <終わったあとの確認>
 #   手作業の案内を、いつも同じ並びで表示します。
 manual_guide() {
@@ -572,9 +745,9 @@ manual_guide() {
   say '------------------------------------------------------------'
   say "手作業が必要です: $1"
   say '------------------------------------------------------------'
-  say '何のための設定か'
+  say "$GUIDE_PURPOSE"
   indent_text "$2"
-  say 'このスクリプトで設定できない理由'
+  say "$GUIDE_REASON"
   indent_text "$3"
   say '開くページ'
   indent_text "$4"
@@ -586,11 +759,13 @@ manual_guide() {
 }
 
 # 手作業が済んだという記録を読み書きします。スクリプトから確かめられない手作業に使います。
+#   済んだ手作業は「<MANUAL_KEY>.<ID>」に記録します。destroy.sh は、消す作業の手作業を分けて記録するために、別の名前に変えます。
+MANUAL_KEY=manual
 manual_is_done() {
-  [[ "$(state_get "manual.$1")" == done ]]
+  [[ "$(state_get "$MANUAL_KEY.$1")" == done ]]
 }
 manual_mark_done() {
-  state_set "manual.$1" done
+  state_set "$MANUAL_KEY.$1" done
 }
 
 # manual_step <ID> <blocking|later> <確かめる関数> <見出し> <目的> <理由> <ページ> <操作> <確認>
@@ -629,6 +804,8 @@ manual_step() {
     MANUAL_ITEMS+=("$id|$title")
     return 0
   fi
+  # 案内した手作業を記録します。destroy.sh が、利用者が手で行った設定の戻し方を案内するために使います。
+  if [[ "$MANUAL_KEY" == manual ]]; then state_set "guided.$id" yes; fi
 
   if [[ $INTERACTIVE -eq 1 ]] && wait_for_manual "$id" "$check" "$uncertain" "$title"; then return 0; fi
 
@@ -688,7 +865,154 @@ stop_for_manual() {
   {
     printf '\n手作業が残っているので、ここで止まります: %s\n' "$1"
     printf '上の案内の操作を済ませてから、次のコマンドで続きから実行してください。\n'
-    printf '  %s --from %s\n' "$SETUP_COMMAND" "$CURRENT_STEP"
+    printf '  %s --from %s\n' "$RESUME_COMMAND" "$CURRENT_STEP"
   } >&2
   exit 3
+}
+
+# ------------------------------------------------------------
+# 手順の一覧と、その実行（setup.sh と destroy.sh が使います）
+# ------------------------------------------------------------
+#
+# 呼び出す側が、次のものを先に決めます。
+#   STEPS       手順の一覧。「ID|見出し」の形で、実行する順に書きます
+#   BASE_STEPS  どの手順を実行するときにも、先に実行する手順
+#   DONE_IDS    --done で指定できる手作業の ID
+#   usage       使い方を表示する関数
+
+step_id_of() { printf '%s' "${1%%|*}"; }
+step_title_of() { printf '%s' "${1#*|}"; }
+
+step_exists() {
+  local entry
+  for entry in "${STEPS[@]}"; do
+    if [[ "$(step_id_of "$entry")" == "$1" ]]; then return 0; fi
+  done
+  return 1
+}
+
+list_steps() {
+  local entry number=1
+  say '手順の一覧（上から順に実行します）'
+  for entry in "${STEPS[@]}"; do
+    printf '  %2d. %-12s %s\n' "$number" "$(step_id_of "$entry")" "$(step_title_of "$entry")"
+    number=$((number + 1))
+  done
+}
+
+in_list() {
+  local wanted="$1" item
+  shift
+  for item in "$@"; do
+    if [[ "$item" == "$wanted" ]]; then return 0; fi
+  done
+  return 1
+}
+
+ONLY_STEP=''
+FROM_STEP=''
+declare -a MARK_DONE=()
+
+# 呼び出す側だけが受け付けるオプションを扱う関数です。受け付けたときに 0 を返します。destroy.sh が定義し直します。
+extra_option() { return 1; }
+
+# parse_options <引数>...: オプションを読み、DRY_RUN、ASSUME_YES、ONLY_STEP、FROM_STEP、MARK_DONE に入れます。
+parse_options() {
+  local wanted
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --dry-run) DRY_RUN=1 ;;
+      --yes | -y) ASSUME_YES=1 ;;
+      --list)
+        list_steps
+        exit 0
+        ;;
+      --help | -h)
+        usage
+        exit 0
+        ;;
+      --step | --from | --done)
+        if [[ $# -lt 2 ]]; then
+          problem "$1 には、ID を続けて指定してください。"
+          exit 1
+        fi
+        case "$1" in
+          --step) ONLY_STEP="$2" ;;
+          --from) FROM_STEP="$2" ;;
+          --done) MARK_DONE+=("$2") ;;
+        esac
+        shift
+        ;;
+      *)
+        if ! extra_option "$1"; then
+          problem "分からないオプションです: $1"
+          usage >&2
+          exit 1
+        fi
+        ;;
+    esac
+    shift
+  done
+
+  if [[ -n "$ONLY_STEP" && -n "$FROM_STEP" ]]; then
+    problem '--step と --from は、どちらか片方だけを指定してください。'
+    exit 1
+  fi
+  for wanted in "$ONLY_STEP" "$FROM_STEP"; do
+    if [[ -n "$wanted" ]] && ! step_exists "$wanted"; then
+      problem "手順の ID が違います: $wanted"
+      list_steps >&2
+      exit 1
+    fi
+  done
+  for wanted in "${MARK_DONE[@]}"; do
+    if ! in_list "$wanted" "${DONE_IDS[@]}"; then
+      problem "--done に指定できない ID です: $wanted"
+      printf '  指定できる ID: %s\n' "${DONE_IDS[*]}" >&2
+      printf '  ほかの手作業は、スクリプトが Cloudflare に問い合わせて確かめます。\n' >&2
+      exit 1
+    fi
+  done
+}
+
+# その手順を、今回の実行で行うかどうかを返します。
+REACHED_FROM=0
+should_run() {
+  local id="$1"
+  if in_list "$id" "${BASE_STEPS[@]}" || [[ "$id" == summary ]]; then return 0; fi
+  if [[ -n "$ONLY_STEP" ]]; then
+    [[ "$id" == "$ONLY_STEP" ]]
+    return
+  fi
+  if [[ -n "$FROM_STEP" ]]; then
+    [[ $REACHED_FROM -eq 1 ]]
+    return
+  fi
+  return 0
+}
+
+# run_steps <関数の名前の先頭>: 手順を順に実行します。
+#   手順の本体は、<関数の名前の先頭>_<ID のハイフンを下線に替えた名前> の関数です。
+run_steps() {
+  local prefix="$1" entry id wanted number=0
+  for entry in "${STEPS[@]}"; do
+    id="$(step_id_of "$entry")"
+    number=$((number + 1))
+    if [[ "$id" == "$FROM_STEP" ]]; then REACHED_FROM=1; fi
+    if ! should_run "$id"; then continue; fi
+
+    CURRENT_STEP="$id"
+    say ''
+    say "[$number/${#STEPS[@]}] $(step_title_of "$entry")（$id）"
+    "${prefix}_${id//-/_}"
+
+    # 設定を読み終えたら、--done で伝えられた手作業を記録します。
+    if [[ "$id" == settings ]]; then
+      for wanted in "${MARK_DONE[@]}"; do
+        manual_mark_done "$wanted"
+        note "手作業 $wanted を、済んだものとして記録しました。"
+      done
+    fi
+  done
+  CURRENT_STEP=''
 }

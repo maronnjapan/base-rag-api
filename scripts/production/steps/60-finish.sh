@@ -2,7 +2,7 @@
 # shellcheck shell=bash
 #
 # 利用額の通知を設定する手順、公開した URL を確かめる手順、結果をまとめる手順です。
-# setup.sh が読み込みます。単体では実行しません。
+# setup.sh と destroy.sh が読み込みます。単体では実行しません。
 
 # ------------------------------------------------------------
 # spend: 利用額の通知を設定する
@@ -29,16 +29,19 @@ ensure_spend_alert() {
   found="$(json_query "$policies" "d.find(policy => policy.name === $(js_string "$name"))")"
 
   if [[ -z "$found" ]]; then
-    cf_try_change billing spend-policies create --name "$name" --product-id "$product" --enabled true \
+    cf_try_create spend-policy "$name" billing spend-policies create --name "$name" --product-id "$product" --enabled true \
       --threshold-cents "$cents" --action notification --notification-email "$email" || return 1
+    if [[ $DRY_RUN -eq 0 ]]; then record_made created spend-policy "$name" "$(json_query "$CF_OUT" '(d && d.result && d.success !== undefined ? d.result : d)?.id')"; fi
     changed "$label の利用額の通知（$(cents_text "$cents") USD の 80 % と 100 % で、$email に知らせる）"
     return 0
   fi
   if json_true "$found" "d.action === 'notification' && d.enabled === true && d.threshold_cents === $cents && d.notification_email === $(js_string "$email") && d.product_id === $(js_string "$product")"; then
+    record_made found spend-policy "$name" "$(json_query "$found" 'd.id')"
     kept "$label の利用額の通知（$(cents_text "$cents") USD、$email）"
     return 0
   fi
   json_assign "$found" id=d.id version='d.version ?? ""'
+  record_made changed spend-policy "$name" "$id" "$(json_query "$found" 'JSON.stringify({ product_id: d.product_id, enabled: d.enabled, threshold_cents: d.threshold_cents, action: d.action, notification_email: d.notification_email })')"
   cf_try_change billing spend-policies update "$id" --if-match "$version" --name "$name" --product-id "$product" --enabled true \
     --threshold-cents "$cents" --action notification --notification-email "$email" || return 1
   changed "$label の利用額の通知（$(cents_text "$cents") USD、$email に変更）"
@@ -64,16 +67,19 @@ ensure_budget_alert() {
     kept "アカウント全体の利用額の通知（Budget alert。すでにある「$other」を使います）"
     return 0
   fi
+  if [[ -n "$found" ]]; then record_made found budget-alert "$name" "$(json_query "$found" 'd.id')"; fi
   if [[ -n "$found" ]] && json_true "$found" "d.enabled !== false && (d.filters?.total_spend_dollars ?? []).map(Number).includes(Number($(js_string "$dollars"))) && (d.mechanisms?.email ?? []).some(item => item.id === $(js_string "$email"))"; then
     kept "アカウント全体の利用額の通知（Budget alert。${dollars} USD、$email）"
     return 0
   fi
   body="$(node -e 'process.stdout.write(JSON.stringify({ name: process.argv[1], alert_type: "billing_budget_alert", enabled: true, filters: { total_spend_dollars: [process.argv[2]] }, mechanisms: { email: [{ id: process.argv[3] }] } }))' "$name" "$dollars" "$email")"
   if [[ -n "$found" ]]; then
+    record_made changed budget-alert "$name" "$(json_query "$found" 'd.id')" "$(json_query "$found" 'JSON.stringify({ name: d.name, alert_type: d.alert_type, enabled: d.enabled, filters: d.filters, mechanisms: d.mechanisms })')"
     cf_try_change alerting policies update "$(json_query "$found" d.id)" --body "$body" || return 1
     changed "アカウント全体の利用額の通知（Budget alert。${dollars} USD、$email に変更）"
   else
-    cf_try_change alerting policies create --body "$body" || return 1
+    cf_try_create budget-alert "$name" alerting policies create --body "$body" || return 1
+    if [[ $DRY_RUN -eq 0 ]]; then record_made created budget-alert "$name" "$(json_query "$CF_OUT" '(d && d.result && d.success !== undefined ? d.result : d)?.id')"; fi
     changed "アカウント全体の利用額の通知（Budget alert。${dollars} USD を超えたら $email に知らせる）"
   fi
 }
@@ -420,4 +426,5 @@ step_summary() {
   say '次に読む資料'
   note '運用の操作（通知の調べ方、受付の停止、鍵の更新）: docs/本番構成/03_運用の操作.md'
   note "受付を止めるコマンドの使い方: bash $(quote_args "$SCRIPT_DIR/control.sh") --help"
+  note "このスクリプトで作ったものを消すコマンドの使い方: $(quote_args "$REPO_ROOT/destroy.sh") --help"
 }

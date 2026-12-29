@@ -72,14 +72,15 @@ python3 .agents/skills/yomiyasu/scripts/yomiyasu_lint.py <ファイルのパス>
 | パス | 内容 |
 | --- | --- |
 | `setup.sh` | 5 つの Worker と Cloudflare のリソースを構築し、資料を登録するスクリプト。各手順の処理は `scripts/production/steps/` にある |
+| `destroy.sh` | `setup.sh` が作ったものを消し、変えた設定を元に戻すスクリプト。各手順の処理は `scripts/production/destroy/` にある |
 | `rag.config.ts` | 登録する資料、検索の件数、判定のしきい値、回答に使うモデルの設定 |
 | `workers/auth`、`workers/api`、`workers/state`、`workers/audit`、`workers/monitor` | 5 つの Worker。質問に回答する処理は `workers/api/src/rag/` にある |
 | `workers/api/scripts/` | 資料を分割し、ベクトルを計算して、登録するデータを作るスクリプト。`setup.sh` が実行する。デプロイしない |
 | `workers/shared/` | 5 つの Worker が共有するコード。Worker の間の呼び出しの形と台帳の上限は `contracts.ts`、Worker とリソースの名前は `stack.ts` にある |
 | `workers/e2e/` | Worker をつないだテスト。デプロイしない |
 | `samples/client/` | API の動作を確かめるための、サンプルのクライアント。利用者がログインし、DPoP の署名を付けて質問を送る。`pnpm sample` で実行する。デプロイしない |
-| `scripts/production/` | `setup.sh` の各手順（`steps/`）、運用の指示を送るスクリプト（`control.sh`）、署名鍵を入れ替えるスクリプト（`rotate-signing-key.sh`） |
-| `docs/本番構成/` | 本番用の構成の資料。構成、構築の手順、運用の操作を説明する |
+| `scripts/production/` | `setup.sh` の各手順（`steps/`）、`destroy.sh` の各手順（`destroy/`）、運用の指示を送るスクリプト（`control.sh`）、署名鍵を入れ替えるスクリプト（`rotate-signing-key.sh`） |
+| `docs/本番構成/` | 本番用の構成の資料。構成、構築の手順、運用の操作、破棄の手順を説明する |
 | `docs/現行実装/` | 資料の登録と質問への回答の処理を、`workers/api` のコードに沿って説明する |
 | `docs/Cloudflare本番設計/` | 本番用の構成のもとにした設計の資料。数値とパスは説明用の例 |
 
@@ -94,13 +95,13 @@ pnpm test
 pnpm build
 ```
 
-`setup.sh` か `scripts/production/` を変えたときは次のコマンドも実行します。
+`setup.sh`、`destroy.sh`、`scripts/production/` を変えたときは次のコマンドも実行します。
 
 ```sh
 pnpm test:production
 ```
 
-次のファイルを変えたときも、`pnpm test:production` を実行します。`setup.sh` と `scripts/production/` のスクリプトがこれらのファイルを読むか実行するためです。
+次のファイルを変えたときも、`pnpm test:production` を実行します。`setup.sh`、`destroy.sh`、`scripts/production/` のスクリプトがこれらのファイルを読むか実行するためです。
 
 - `rag.config.ts`
 - `workers/api/scripts/`、`workers/api/src/prices.ts`、`workers/api/src/rag/config.ts`
@@ -121,6 +122,7 @@ pnpm test:production
   - `features/mtls/request.ts`
   - `features/mtls/certificate.ts`
 - `workers/shared/contracts.ts` は、Worker の間の呼び出しの形を決めています。変えるときは呼ぶ側と呼ばれる側の Worker を両方直し、`workers/e2e` のテストも直します。Worker は 1 つずつデプロイされるので、デプロイの途中で新しい Worker と古い Worker が組み合わさっても失敗しない変更にします。
+- `setup.sh` が作るものか変える設定を増やすときは、`record_made` で記録し、`destroy.sh` が消すか元に戻す処理を `scripts/production/helpers/inventory.mjs`（手元のファイルなら `local-files.mjs`）に足します。`scripts/production/test/destroy.test.mjs` は、破棄したあとの状態を構築する前の状態と比べます。
 - 上限、単価、通知の条件を変えるときは、`docs/本番構成/` の該当する箇所も直します。
 - 料金、上限、仕様を資料に書くときは、Cloudflare の公式ドキュメントで確かめ、リンクを付けます。
 
@@ -129,7 +131,7 @@ pnpm test:production
 次の操作は実際の Cloudflare アカウントの状態を変えるので、人が実行します。AI は実行しません。
 
 - `cf deploy`。`--dry-run` を付けたときは実行してかまいません。
-- リポジトリの直下の `setup.sh` と、`scripts/production/` の `control.sh`、`rotate-signing-key.sh`。`--dry-run`、`--list`、`--help` を付けたときは実行してかまいません。`pnpm test:production` は、偽の `cf` を使うので実行してかまいません。
+- リポジトリの直下の `setup.sh` と `destroy.sh`、`scripts/production/` の `control.sh`、`rotate-signing-key.sh`。`--dry-run`、`--list`、`--help` を付けたときは実行してかまいません。`pnpm test:production` は、偽の `cf` を使うので実行してかまいません。
 - `cf auth` や `wrangler login` などの、サインインの操作。
 
 Secret の値、`production.env`、`.production/` の中のファイルを、コミット、コメント、会話での回答に含めません。

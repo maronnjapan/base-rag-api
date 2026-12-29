@@ -11,9 +11,20 @@
 //   node store.mjs deploy-file <secrets.json> <出力先> <名前>...      cf deploy --secrets-file に渡す JSON を書きます
 //   node store.mjs state-get <state.json> <キー>                      記録した値を出力します
 //   node store.mjs state-set <state.json> <キー> <値>                 値を記録します
+//   node store.mjs state-unset <state.json> <キー>...                 値を消します。末尾を * にすると、それより前が同じキーをすべて消します
+//
+// setup.sh が作ったものの記録（state.json の made）は、次のコマンドで読み書きします。記録の決まりは made.mjs にあります。
+//   node store.mjs made-begin <state.json> <local かアカウントの ID> <yes|no>  記録を始めます。yes は、最初の実行から記録がそろっていることを表します
+//   node store.mjs made-complete <state.json> <local かアカウントの ID>        記録がそろっていれば yes、そろっていなければ no を出力します。始まっていなければ何も出力しません
+//   node store.mjs made-set <state.json> <アカウントの ID> <created|changed|found|kept> <種類> <名前> [ID] [変える前の値の JSON]
+//   node store.mjs made-get <state.json> <アカウントの ID> <種類> <名前>        記録の origin を出力します
+//   node store.mjs made-list <state.json> <local かアカウントの ID> <種類>    名前、origin、変える前の値の JSON を、NUL 区切りで出力します
+//   node store.mjs made-accounts <state.json>                               記録があるアカウントの ID を、1 行に 1 つずつ出力します
+//   node store.mjs made-unset <state.json> <アカウントの ID> <種類> <名前>      記録を消します
 import { createHash, randomBytes } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { beginMade, entriesOf, forgetMade, isComplete, madeOf, recordedAccounts, recordMade } from './made.mjs'
 import { generateSigningJwks, publicJwksOf } from './signing-keys.mjs'
 
 /** 署名鍵を入れるシークレットの名前です。 */
@@ -44,6 +55,13 @@ function writePrivate(file, text) {
 
 function writeJson(file, value) {
   writePrivate(file, JSON.stringify(value, null, 2) + '\n')
+}
+
+/** 作業の記録を書き換えます。内容が変わらないときは、ファイルに書きません。 */
+function updateState(file, change) {
+  const state = readJson(file)
+  const next = change(state)
+  if (next !== state) writeJson(file, next)
 }
 
 function readStdin() {
@@ -104,6 +122,37 @@ const commands = {
     const state = readJson(file)
     state[key] = value
     writeJson(file, state)
+  },
+  'state-unset'([file, ...patterns]) {
+    updateState(file, state => {
+      const isWanted = key => patterns.some(pattern => (pattern.endsWith('*') ? key.startsWith(pattern.slice(0, -1)) : key === pattern))
+      const kept = Object.entries(state).filter(([key]) => !isWanted(key))
+      return kept.length === Object.keys(state).length ? state : Object.fromEntries(kept)
+    })
+  },
+  'made-begin'([file, scope, complete]) {
+    updateState(file, state => beginMade(state, scope, complete === 'yes'))
+  },
+  'made-complete'([file, scope]) {
+    const state = readJson(file)
+    if (state.made?.[scope]) process.stdout.write(isComplete(state, scope) ? 'yes' : 'no')
+  },
+  'made-set'([file, account, origin, kind, name, id = '', before = '']) {
+    updateState(file, state => recordMade(state, account, { origin, kind, name, id, before: before === '' ? undefined : JSON.parse(before) }))
+  },
+  'made-get'([file, account, kind, name]) {
+    process.stdout.write(madeOf(readJson(file), account, kind, name)?.origin ?? '')
+  },
+  'made-list'([file, scope, kind]) {
+    for (const entry of entriesOf(readJson(file), scope).filter(candidate => candidate.kind === kind)) {
+      process.stdout.write(`${entry.name}\0${entry.origin}\0${entry.before === undefined ? '' : JSON.stringify(entry.before)}\0`)
+    }
+  },
+  'made-accounts'([file]) {
+    process.stdout.write(recordedAccounts(readJson(file)).map(account => `${account}\n`).join(''))
+  },
+  'made-unset'([file, account, kind, name]) {
+    updateState(file, state => forgetMade(state, account, kind, name))
   },
 }
 

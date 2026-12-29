@@ -15,6 +15,6 @@ __pycache__/
 # cf のビルド結果と手元の状態
 .cloudflare/
 
-# 本番の構成の設定と、シークレットの保管ファイル（setup.sh が作る）
+# 本番の構成の設定と、シークレットの保管ファイル（setup.sh が作り、destroy.sh が消す）
 production.env
 .production/

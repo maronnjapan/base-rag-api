@@ -1,110 +1,14 @@
 // リポジトリの直下の setup.sh と、scripts/production/ の control.sh、rotate-signing-key.sh を、最初から最後まで実行するテストです。
 //
-// Cloudflare には接続しません。cf の代わりに fake-cf.mjs、curl の代わりに fake-curl.mjs を使います。
-// 設定ファイル、シークレットの保管ファイル、作業の記録は、テストごとの一時フォルダーに作ります。
+// Cloudflare には接続しません。cf の代わりに fake-cf.mjs、curl の代わりに fake-curl.mjs を使います（environment.mjs）。
 // `cf build` だけは本物を実行するので、workers/*/.cloudflare/ のビルドの結果が書き換わります。
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { API_KEYS, PASSWORD, ZONE, assertNoSecrets, cfState, changingCommands, clearLog, commandsOf, environment, pathOf, publicKids, readLog, root, run } from './environment.mjs'
 import { hasTerminal, runInTerminal } from './terminal.mjs'
-
-const scripts = fileURLToPath(new URL('../', import.meta.url))
-const root = fileURLToPath(new URL('../../../', import.meta.url))
-const testDir = fileURLToPath(new URL('./', import.meta.url))
-const realCf = join(root, 'workers/auth/node_modules/.bin/cf')
-
-/** スクリプトの場所です。構築のスクリプトはリポジトリの直下に、運用のスクリプトは scripts/production/ にあります。 */
-const pathOf = script => join(script === 'setup.sh' ? root : scripts, script)
-
-const PASSWORD = 'correct horse battery staple'
-/** API Worker が呼び出す、ほかの会社の API のキーです。 */
-const API_KEYS = { RAG_SECRET_TYPESAFE_API_KEY: 'typesafe-test-key', RAG_SECRET_ANTHROPIC_API_KEY: 'anthropic-test-key' }
-const ZONE = { id: 'zone-1', name: 'example.test', status: 'active', plan: { name: 'Free Website' }, name_servers: ['ada.ns.example', 'bob.ns.example'], account: { id: 'account-1' } }
-
-/** テストごとの環境を作ります。state は偽の cf の最初の状態、settings は production.env に書く行です。 */
-function environment({ state = {}, settings = ["RAG_ZONE='example.test'"], data = true } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'rag-production-flow-'))
-  const files = {
-    dir,
-    envFile: join(dir, 'production.env'),
-    stateDir: join(dir, '.production'),
-    cfState: join(dir, 'cf-state.json'),
-    cfLog: join(dir, 'cf-log.ndjson'),
-    dataDir: join(dir, 'data'),
-  }
-  mkdirSync(files.dataDir)
-  writeFileSync(files.cfState, JSON.stringify({ zones: [ZONE], ...state }))
-  if (settings) writeFileSync(files.envFile, `${settings.join('\n')}\n`)
-  if (data) {
-    for (const name of ['docs', 'source', 'tests']) {
-      const lines = [0, 1, 2].map(index => JSON.stringify({ id: `${name}-${index}`, values: Array.from({ length: 1024 }, (_, position) => ((index + position) % 7) / 10), metadata: { path: `${name}/${index}.md` } }))
-      writeFileSync(join(files.dataDir, `${name}.ndjson`), `${lines.join('\n')}\n`)
-    }
-  }
-  // 実行する人の環境変数が、テストの結果を変えないようにします。
-  const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(RAG_|CLOUDFLARE_|CF_|FAKE_)/.test(name)))
-  files.env = {
-    ...inherited,
-    RAG_PRODUCTION_ENV_FILE: files.envFile,
-    RAG_PRODUCTION_STATE_DIR: files.stateDir,
-    RAG_PRODUCTION_DATA_DIR: files.dataDir,
-    CF_BIN: join(testDir, 'fake-cf.mjs'),
-    CURL_BIN: join(testDir, 'fake-curl.mjs'),
-    FAKE_CF_STATE: files.cfState,
-    FAKE_CF_LOG: files.cfLog,
-    FAKE_CF_REAL: realCf,
-    FAKE_CURL_LOG: join(dir, 'curl-log.ndjson'),
-    // 反映を待つ時間を 0 にします。待つ動きは、時間を指定したテストで確かめます。
-    RAG_VERIFY_WAIT_SECONDS: '0',
-    USER: 'tester',
-  }
-  return files
-}
-
-/** スクリプトを、端末でない状態で実行します。 */
-function run(files, script, args, extraEnv = {}) {
-  const result = spawnSync('bash', [pathOf(script), ...args], { env: { ...files.env, ...extraEnv }, encoding: 'utf8', input: '', maxBuffer: 64 * 1024 * 1024 })
-  return { status: result.status, stdout: result.stdout, stderr: result.stderr, output: `${result.stdout}\n${result.stderr}` }
-}
-
-const cfState = files => JSON.parse(readFileSync(files.cfState, 'utf8'))
-const readLog = files => (existsSync(files.cfLog) ? readFileSync(files.cfLog, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)) : [])
-const clearLog = files => writeFileSync(files.cfLog, '')
-const commandsOf = files => readLog(files).map(entry => entry.argv.join(' '))
-
-/** Cloudflare の設定を変えないコマンドです。 */
-const READ_ONLY =
-  /^(--version|auth whoami|build|accounts |zones list|d1 list|d1 migrations list|d1 query|queues list|ai run|r2 buckets list|r2 buckets (locks|lifecycle) get|vectorize list|vectorize vectors list|ai-gateway gateways list|turnstile widgets (list|get)|email-routing addresses list|email-sending subdomains (list|dns status)|alerting policies list|rulesets (entrypoint get|list)|workers (versions|secrets) list|ssl client-certificates get|ssl certificate-authorities hostname-associations get|billing spend-policies list)/
-
-/** 記録の中で、設定を変えたコマンドだけを返します。d1 query は、SELECT でないものを数えます。 */
-function changingCommands(files) {
-  return readLog(files)
-    .filter(entry => {
-      const command = entry.argv.join(' ')
-      if (command.startsWith('d1 query')) return !/^\s*SELECT/i.test(JSON.parse(entry.argv[entry.argv.indexOf('--body') + 1]).sql)
-      return !READ_ONLY.test(command)
-    })
-    .map(entry => entry.argv.join(' '))
-}
-
-/** シークレットの値が、文字列の中に出ていないことを確かめます。 */
-function assertNoSecrets(files, texts) {
-  const secrets = JSON.parse(readFileSync(join(files.stateDir, 'secrets.json'), 'utf8'))
-  const needles = { PASSWORD, ...secrets }
-  for (const key of JSON.parse(secrets.OIDC_SIGNING_JWKS).keys) needles[`署名鍵 ${key.kid} の d`] = key.d
-  delete needles.OIDC_SIGNING_JWKS
-  for (const [name, value] of Object.entries(needles)) {
-    if (value === 'disabled') continue
-    for (const [where, text] of Object.entries(texts)) assert.ok(!text.includes(value), `${name} の値が ${where} に出ています`)
-  }
-}
-
-const publicKids = files => JSON.parse(/^RAG_AUTH_JWKS='(.*)'$/m.exec(readFileSync(files.envFile, 'utf8'))[1]).keys.map(key => key.kid)
 
 test('--list と --help は、設定がなくても表示できる', () => {
   const files = environment({ settings: null })
@@ -151,6 +55,18 @@ test('サインインしていないと、サインインのしかたを案内�
   assert.equal(result.status, 3)
   assert.match(result.output, /Cloudflare にサインインする/)
   assert.match(result.output, /--from signin/)
+})
+
+test('はじめからあった Worker が、前の setup.sh のデプロイしたものなら、記録がそろっていないものとして始める', () => {
+  const recordWith = message => {
+    const files = environment({ state: { workers: { 'rag-state': { versions: [{ id: 'version-2', message: '' }, { id: 'version-1', message }], secrets: [] } } } })
+    const result = run(files, 'setup.sh', ['--yes', '--step', 'signin'])
+    assert.equal(result.status, 0, result.output)
+    return JSON.parse(readFileSync(join(files.stateDir, 'state.json'), 'utf8')).made['account-1']
+  }
+  assert.equal(recordWith('setup.sh').complete, false)
+  // 利用者が同じ名前で作った Worker なら、見つけたものを、はじめからあったものとして記録できます。
+  assert.equal(recordWith('利用者のデプロイ').complete, true)
 })
 
 test('ゾーンが有効になるまで、先へ進まない', () => {
@@ -517,6 +433,10 @@ test('RAG_RESET_VECTORS=1 を付けると、登録済みの資料をすべて削
   // rag.config.ts にないインデックスの資料は、残ります。
   assert.deepEqual(indexCounts(files), [1, 20, 0, 1])
   assert.ok(!cfState(files).vectorize.slice(0, 3).some(index => index.ids.some(id => id.startsWith('old-'))))
+  // はじめからあったインデックスなので、destroy.sh が消せるように、登録した資料の ID を残します。
+  const added = join(files.stateDir, 'added-vectors-oss-source.json')
+  const uploaded = cfState(files).vectorize[1].ids
+  assert.deepEqual(JSON.parse(readFileSync(added, 'utf8')), uploaded)
 
   // 指定を付けない実行では、削除も送信もしません。資料が同じでも、指定を付けると登録し直します。埋め込みは計算し直しません。
   clearLog(files)
@@ -524,9 +444,12 @@ test('RAG_RESET_VECTORS=1 を付けると、登録済みの資料をすべて削
   assert.equal(plain.status, 0, plain.output)
   assert.match(plain.stdout, /data\/ にある資料のデータを使います。.*RAG_RESET_VECTORS=1/)
   assert.deepEqual(changingCommands(files), [])
+  rmSync(added)
   assert.equal(reset(['--yes']).status, 0)
   assert.deepEqual(indexCounts(files), [1, 20, 0, 1])
   assert.ok(!readLog(files).some(entry => entry.argv[0] === 'ai'))
+  // 同じ ID の資料も、削除してから登録したものなので、足したものとして残します。
+  assert.deepEqual(JSON.parse(readFileSync(added, 'utf8')), uploaded)
 })
 
 test('資料のデータを作れないときは、RAG_RESET_VECTORS=1 を付けても、登録済みの資料を削除しない', () => {
@@ -658,7 +581,7 @@ test('通知メールの送信元と宛先を、Email Service に登録する', 
   const result = step(files)
   assert.equal(result.status, 0, result.output)
   assert.deepEqual(domainsOf(files), [['mail.example.test', true, []]])
-  assert.deepEqual(cfState(files).emailAddresses, [{ email: 'oncall@example.org', verified: null }])
+  assert.deepEqual(cfState(files).emailAddresses.map(({ email, verified }) => ({ email, verified })), [{ email: 'oncall@example.org', verified: null }])
 
   // もう一度実行しても、何も変えません。利用者が DMARC のレコードを消していても、足し直しません。
   for (const dnsErrors of [[], ['dmarc.missing']]) {

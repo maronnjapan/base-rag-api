@@ -3,7 +3,7 @@
 #
 # 認可サーバーにクライアントと利用者を登録する手順と、WAF のルールを置く手順です。
 # どちらも、Worker をデプロイする前に行います。公開した時点で、登録とルールがそろっているようにするためです。
-# setup.sh が読み込みます。単体では実行しません。
+# setup.sh と destroy.sh が読み込みます。単体では実行しません。
 
 # ------------------------------------------------------------
 # 入力が足りないときの案内
@@ -344,15 +344,16 @@ apply_rules() {
   if [[ "$count" != 0 && -z "$ruleset_id" ]]; then
     # このフェーズのルールセットがまだないので、ルールを入れたルールセットを作ります。
     body="$(json_query "$RULES_PLAN" "JSON.stringify({ name: $(js_string "$ruleset_name"), kind: 'zone', phase: $(js_string "$phase"), rules: d.create })")"
-    cf_change rulesets create --zone "$(zone_ref)" --body "$body"
+    cf_create ruleset "$ZONE/$phase" rulesets create --zone "$(zone_ref)" --body "$body"
     for ((index = 0; index < count; index++)); do
+      record_made created rule "$ZONE/$(json_query "$RULES_PLAN" "d.create[$index].ref")"
       changed "ルール「$(json_query "$RULES_PLAN" "d.create[$index].description")」（作成）"
     done
   else
     for ((index = 0; index < count; index++)); do
       rule="$(json_query "$RULES_PLAN" "JSON.stringify(d.create[$index])")"
       description="$(json_query "$RULES_PLAN" "d.create[$index].description")"
-      cf_change rulesets rules create "$ruleset_id" --zone "$(zone_ref)" --body "$rule"
+      cf_create rule "$ZONE/$(json_query "$RULES_PLAN" "d.create[$index].ref")" rulesets rules create "$ruleset_id" --zone "$(zone_ref)" --body "$rule"
       changed "ルール「$description」（作成）"
     done
   fi
@@ -362,11 +363,14 @@ apply_rules() {
     rule="$(json_query "$RULES_PLAN" "JSON.stringify(d.update[$index].rule)")"
     rule_id="$(json_query "$RULES_PLAN" "d.update[$index].id")"
     description="$(json_query "$RULES_PLAN" "d.update[$index].rule.description")"
+    record_made changed rule "$ZONE/$(json_query "$RULES_PLAN" "d.update[$index].rule.ref")" "$rule_id" \
+      "$(json_query "$ENTRYPOINT_JSON" "JSON.stringify(d.rules.map(({ id, ref, description, expression, action, enabled, ratelimit, action_parameters }) => ({ id, ref, description, expression, action, enabled, ratelimit, action_parameters })).find(rule => rule.id === $(js_string "$rule_id")))")"
     cf_change rulesets rules update "$rule_id" --ruleset-id "$ruleset_id" --zone "$(zone_ref)" --body "$rule"
     changed "ルール「$description」（式を更新）"
   done
 
   count="$(json_query "$RULES_PLAN" 'd.unchanged.length')"
+  while IFS= read -r rule; do record_made found rule "$ZONE/$rule"; done < <(json_query "$RULES_PLAN" 'd.unchanged.map(ref => `${ref}\n`).join("")')
   if [[ "$count" != 0 ]]; then kept "ルール ${count} 件（$(json_query "$RULES_PLAN" 'd.unchanged.join("、")')）"; fi
 }
 

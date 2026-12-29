@@ -5,6 +5,10 @@
 //
 //   node settings.mjs load <ファイル>             設定を「名前 NUL 値 NUL」の並びで出力します
 //   node settings.mjs set <ファイル> <名前> <値>   1 件を書き換えます。なければ末尾に足します
+//   node settings.mjs get <ファイル> <名前>        ファイルに書かれた値を出力します。行がなければ終了コード 1 を返します
+//   node settings.mjs unset <ファイル> <名前>...   指定した設定の行を消します
+//   node settings.mjs origin <ファイル>            setup.sh が作ったファイルなら setup、ほかのファイルなら other を出力します
+//   node settings.mjs is-empty <ファイル>          setup.sh が書いた先頭の説明のほかに何も残っていなければ、終了コード 0 を返します
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 
 /** 読み込む設定の名前です。ほかの名前の行は、読み飛ばして知らせます。 */
@@ -115,6 +119,33 @@ export function withSetting(text, name, value) {
   return lines.join('\n')
 }
 
+/** 指定した設定の行を消した、ファイルの新しい内容を返します。ほかの行は変えません。 */
+export function withoutSettings(text, names) {
+  return text
+    .split('\n')
+    .filter(line => !names.includes(ASSIGNMENT.exec(line)?.[1]))
+    .join('\n')
+}
+
+/** setup.sh が作ったファイルかどうかを返します。setup.sh は、作ったファイルの先頭に説明の行を書きます。 */
+export function isMadeBySetup(text) {
+  return text.startsWith(HEADER.split('\n')[0])
+}
+
+/** setup.sh が書いた説明の行と空行のほかに、何も残っていないかどうかを返します。 */
+export function isEmptySettings(text) {
+  const header = HEADER.split('\n')
+  return text.split('\n').every(line => line.trim() === '' || header.includes(line))
+}
+
+/** ファイルを書き換えます。途中で止まっても書きかけが残らないように、別の名前で書いてから置き換えます。 */
+export function replaceFile(file, text) {
+  const temporary = `${file}.tmp-${process.pid}`
+  writeFileSync(temporary, text, { mode: 0o600 })
+  renameSync(temporary, file)
+  chmodSync(file, 0o600)
+}
+
 function main() {
   const [command, file, name, value] = process.argv.slice(2)
   if (command === 'load' && file) {
@@ -131,14 +162,28 @@ function main() {
   if (command === 'set' && file && name && value !== undefined) {
     if (!isSetting(name)) throw new SettingsError(`${name} は、このファイルに書ける名前ではありません。`)
     const current = existsSync(file) ? readFileSync(file, 'utf8') : ''
-    // 途中で止まっても書きかけのファイルが残らないように、別の名前で書いてから置き換えます。
-    const temporary = `${file}.tmp-${process.pid}`
-    writeFileSync(temporary, withSetting(current, name, value), { mode: 0o600 })
-    renameSync(temporary, file)
-    chmodSync(file, 0o600)
+    replaceFile(file, withSetting(current, name, value))
     return
   }
-  throw new SettingsError('使い方: node settings.mjs load <ファイル> | set <ファイル> <名前> <値>')
+  if (command === 'get' && file && name) {
+    const found = existsSync(file) ? parseSettings(readFileSync(file, 'utf8'), file).settings.get(name) : undefined
+    if (found === undefined) process.exitCode = 1
+    else process.stdout.write(found)
+    return
+  }
+  if (command === 'unset' && file && name) {
+    if (existsSync(file)) replaceFile(file, withoutSettings(readFileSync(file, 'utf8'), process.argv.slice(4)))
+    return
+  }
+  if (command === 'origin' && file) {
+    process.stdout.write(existsSync(file) && isMadeBySetup(readFileSync(file, 'utf8')) ? 'setup' : 'other')
+    return
+  }
+  if (command === 'is-empty' && file) {
+    process.exitCode = existsSync(file) && isEmptySettings(readFileSync(file, 'utf8')) ? 0 : 1
+    return
+  }
+  throw new SettingsError('使い方は、このファイルの先頭のコメントにあります。')
 }
 
 if (import.meta.main) {

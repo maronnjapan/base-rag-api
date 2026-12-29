@@ -4,13 +4,17 @@
 // そのため、このスクリプトが作るリソースの名前と、Worker が使う名前は食い違いません。
 // 依存パッケージを入れる前にも実行されるので、npm のパッケージを使うモジュールは読み込みません。
 //
-// 使い方: node stack-info.mjs
+// 使い方: node stack-info.mjs [--names]
 // 環境変数 RAG_* は、cloudflare.config.ts と同じように読まれます。
 // rag.config.ts の設定では API が動かないと分かったときは、直し方を表示して、終了コード 1 で終わります。
+// --names を付けると、API が動くかどうかを確かめずに、名前だけを求めます。
+// 構築したあとに rag.config.ts を書き換えていても、destroy.sh が消す作業を進められるようにするためです。
 import { maximumCost, hasPrice } from '../../../workers/api/src/prices.ts'
 import { CONFIG, providersOf } from '../../../workers/api/src/rag/config.ts'
 import { INDEX_SCOPES, QUOTA, SCOPE_QUERY } from '../../../workers/shared/contracts.ts'
 import { stackOf } from '../../../workers/shared/stack.ts'
+
+const namesOnly = process.argv.includes('--names')
 
 function stop(...lines) {
   for (const line of lines) console.error(line)
@@ -23,6 +27,10 @@ async function loadRagConfig() {
     const { loadConfig } = await import('../../../workers/api/scripts/load-config.ts')
     return loadConfig()
   } catch (error) {
+    if (namesOnly) {
+      console.error('rag.config.ts を読めませんでした。Vectorize のインデックスの名前は、作業の記録にあるものだけを使います。')
+      return { indexes: [] }
+    }
     return stop('rag.config.ts を読めませんでした。', ...String(error?.stack ?? error).split('\n').slice(0, 8))
   }
 }
@@ -58,15 +66,22 @@ function assertSearchable(indexes) {
   )
 }
 
-const config = await loadRagConfig()
-assertSearchable(config.indexes)
-const answerModels = answerModelsOf(config.llm)
-const maximum = maximumCost(Object.values(answerModels), config.indexes)
-if (maximum > QUOTA.reservationMicroUsd) {
+/** 質問 1 件にかかる最大の金額が、台帳が予約する金額に収まることを確かめます。 */
+function assertAffordable(models, indexes) {
+  const maximum = maximumCost(Object.values(models), indexes)
+  if (maximum <= QUOTA.reservationMicroUsd) return
   stop(
     `rag.config.ts の設定では、質問 1 件にかかる最大の金額（${maximum} マイクロ USD）が、台帳が予約する金額（${QUOTA.reservationMicroUsd} マイクロ USD）を超えます。`,
     'API は、この設定では質問を受け付けません。llm のモデルを変えるか、workers/shared/contracts.ts の reservationMicroUsd を上げてください。',
   )
+}
+
+const config = await loadRagConfig()
+let answerModels = {}
+if (!namesOnly) {
+  assertSearchable(config.indexes)
+  answerModels = answerModelsOf(config.llm)
+  assertAffordable(answerModels, config.indexes)
 }
 
 const stack = stackOf(process.env)

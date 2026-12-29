@@ -2,7 +2,7 @@
 # shellcheck shell=bash
 #
 # 5 つの Worker をデプロイする手順と、クライアント証明書を使う接続（mTLS）を用意する手順です。
-# setup.sh が読み込みます。単体では実行しません。
+# setup.sh と destroy.sh が読み込みます。単体では実行しません。
 
 # ------------------------------------------------------------
 # deploy: 5 つの Worker をデプロイする
@@ -51,6 +51,33 @@ check_built_settings() {
         "先に、次のコマンドでシークレットを用意してください: $SETUP_COMMAND --step secrets"
       ;;
   esac
+}
+
+# record_worker <Worker の名前>: デプロイする前に、その名前の Worker がすでにあるかどうかを記録します。
+#   はじめからあった Worker を書き換えるときは、destroy.sh が戻し方を案内できるように、今動いているバージョンを残します。
+record_worker() {
+  local name="$1" origin
+  origin="$(made_origin worker "$name")"
+  if [[ "$origin" == created ]]; then return 0; fi
+  list_workers
+  if ! json_true "$WORKERS_JSON" "d.some(row => row.name === $(js_string "$name"))"; then
+    record_made created worker "$name"
+  elif [[ "$origin" != changed ]]; then
+    # 一覧の先頭が、今動いているデプロイです。2 つのバージョンに分けて動かしていることもあります。
+    cf_must_read workers deployments list --worker "$name" --per-page 1
+    record_made changed worker "$name" '' "$(json_query "$CF_OUT" 'JSON.stringify({ versions: ((d?.result ?? d)?.deployments ?? rows)[0]?.versions ?? [] })')"
+  fi
+}
+
+# record_certificates <Worker の名前>: setup.sh が作った Worker のホスト名に付いた証明書を記録します。
+#   ホスト名を変えたときも、Worker を消してデプロイし直したときも、前の証明書は残ります。destroy.sh は、この記録を見て、前の証明書も消します。
+record_certificates() {
+  local name="$1" host id
+  [[ "$(made_origin worker "$name")" == created ]] || return 0
+  cf_read workers get "$name" || return 0
+  while read -r host id; do
+    if [[ -n "$host" ]]; then record_made created cert-pack "$host${id:+ $id}" "$id"; fi
+  done < <(json_query "$CF_OUT" '((d?.result?.references ?? d?.references)?.domains ?? []).map(domain => `${domain.zone_name}/${domain.hostname} ${domain.certificate_id ?? ""}\n`).join("")')
 }
 
 deploy_worker() {
@@ -118,8 +145,11 @@ deploy_worker() {
     node "$HELPERS_DIR/store.mjs" deploy-file "$SECRETS_FILE" "$secrets_file" "${secret_names[@]}" || die "Worker $worker に渡すシークレットを用意できませんでした。"
     arguments+=(--secrets-file "$secrets_file")
   fi
+  record_worker "$expected"
   until cf_exec "$dir" "${arguments[@]}"; do
     show_cf_failure "${arguments[@]}"
+    # 次の案内を見て、利用者が DNS レコードを消すことがあります。destroy.sh が、戻し方を案内します。
+    state_set guided.deploy yes
     {
       problem "Worker $expected をデプロイできませんでした。"
       note '「リソースが見つからない」というエラーのときは、D1、Queue、R2、Vectorize の手順が済んでいるかを確かめてください。'
@@ -130,11 +160,15 @@ deploy_worker() {
     } >&2
     if ! ask_retry; then
       if [[ -n "$secrets_file" ]]; then rm -f "$secrets_file"; fi
+      # はじめてのデプロイが失敗して、Worker ができていないときは、作ったという記録を取り消します。
+      WORKERS_JSON=''
+      if [[ "$(made_origin worker "$expected")" == created ]] && list_workers && ! json_true "$WORKERS_JSON" "d.some(row => row.name === $(js_string "$expected"))"; then forget_made worker "$expected"; fi
       exit 1
     fi
   done
   if [[ -n "$secrets_file" ]]; then rm -f "$secrets_file"; fi
   state_set "deploy.$worker" "$marker"
+  record_certificates "$expected"
   changed "Worker $expected（デプロイ）"
 }
 
@@ -232,6 +266,8 @@ issue_client_certificate() {
     certificate='(d && d.result && d.success !== undefined ? d.result : d)?.certificate ?? ""' \
     id='(d && d.result && d.success !== undefined ? d.result : d)?.id ?? ""' \
     expires='(d && d.result && d.success !== undefined ? d.result : d)?.expires_on ?? ""'
+  # 発行した証明書は、作り直して使わなくなったものも、destroy.sh がすべて失効させます。
+  if [[ -n "$id" ]]; then record_made created client-cert "$ZONE/$id" "$id"; fi
   if [[ -z "$certificate" || -z "$id" ]]; then
     die 'Cloudflare の応答から、発行された証明書を読めませんでした。' \
       'ダッシュボードの SSL/TLS > Client Certificates で、証明書が発行されているかを確かめてください。'
@@ -289,6 +325,10 @@ enable_mtls_hosts() {
     current="$(json_query "$CF_OUT" '(d && d.result && d.success !== undefined ? d.result : d)?.hostnames ?? []')"
     if [[ -z "$current" ]]; then current='[]'; fi
   fi
+  local host
+  for host in "$AUTH_MTLS_HOST" "$API_MTLS_HOST"; do
+    if json_true "$current" "d.includes($(js_string "$host"))"; then record_made found mtls-host "$ZONE/$host"; else record_made created mtls-host "$ZONE/$host"; fi
+  done
   if json_true "$current" "[$(js_string "$AUTH_MTLS_HOST"), $(js_string "$API_MTLS_HOST")].every(host => d.includes(host))"; then
     kept "mTLS を有効にするホスト名（$AUTH_MTLS_HOST、$API_MTLS_HOST）"
     return 0

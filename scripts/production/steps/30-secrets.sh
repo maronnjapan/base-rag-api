@@ -2,7 +2,7 @@
 # shellcheck shell=bash
 #
 # シークレットを用意する手順と、通知メールを送れるようにする手順です。
-# setup.sh が読み込みます。単体では実行しません。
+# setup.sh と destroy.sh が読み込みます。単体では実行しません。
 #
 # シークレットは 1 回だけ作るか受け取り、.production/secrets.json に保管します。
 # もう一度実行したときは、保管した値をそのまま使います。値を画面とコマンドの引数に出しません。
@@ -350,17 +350,50 @@ sending_domain_is_ready() {
   sending_dns_is_ready "$CF_OUT"
 }
 
+# 送信元のドメインの名前と、その下の名前の DNS レコードを DNS_RECORDS_JSON に入れます。読めなければ 0 以外を返します。
+DNS_RECORDS_JSON='[]'
+read_sending_dns_records() {
+  cf_read dns records list --zone "$(zone_ref)" --name-endswith "$SENDING_DOMAIN" --per-page 1000 || return 1
+  DNS_RECORDS_JSON="$(json_query "$CF_OUT" "JSON.stringify(rows.filter(row => row.name === $(js_string "$SENDING_DOMAIN") || row.name.endsWith($(js_string ".$SENDING_DOMAIN"))).map(({ id, type, name }) => ({ id, type, name })))")"
+}
+
+# 今ある DNS レコードを覚えておき、あとで増えたものを記録します。
+#   送信の登録を取り消しても、DMARC のレコードは残ります。destroy.sh が、残ったものを消すために使います。
+#   一覧を読めなくても、登録は続けます。どれが増えたかが分からないので、記録はしません。
+DNS_RECORDS_BEFORE=''
+remember_dns_records() {
+  DNS_RECORDS_BEFORE=''
+  if [[ $DRY_RUN -eq 1 ]] || ! can_lookup; then return 0; fi
+  if read_sending_dns_records; then DNS_RECORDS_BEFORE="$DNS_RECORDS_JSON"; fi
+}
+record_dns_records() {
+  local id label
+  [[ $DRY_RUN -eq 0 ]] || return 0
+  if [[ -z "$DNS_RECORDS_BEFORE" ]] || ! read_sending_dns_records; then
+    note "$SENDING_DOMAIN の DNS レコードの一覧を読めなかったので、足したレコードを記録できませんでした。destroy.sh を使ったあとに、_dmarc.$SENDING_DOMAIN の TXT レコードが残ることがあります。"
+    return 0
+  fi
+  while IFS=$'\t' read -r id label; do
+    if [[ -n "$id" ]]; then record_made created dns "$ZONE/$label" "$id"; fi
+  done < <(json_query "[$DNS_RECORDS_BEFORE,$DNS_RECORDS_JSON]" 'd[1].filter(row => !d[0].some(before => before.id === row.id)).map(row => `${row.id}\t${row.type} ${row.name} ${row.id}\n`).join("")')
+}
+
 # 送信元のドメインを Email Service に登録し、送信に使う DNS レコードを足します。できなければ 0 以外を返します。
 register_sending_domain() {
   if can_lookup && sending_domain_is_ready; then
+    record_made found sending-domain "$ZONE/$SENDING_DOMAIN" "$SENDING_DOMAIN_ID"
     kept "通知メールの送信元のドメイン $SENDING_DOMAIN"
     return 0
   fi
   domain_in_zone "$SENDING_DOMAIN" || return 1
 
-  if [[ -z "$SENDING_DOMAIN_ID" ]]; then
+  # DNS レコードは、登録するときと、足りないものを足すときに作られます。どれが増えたかを記録するために、今あるレコードを覚えておきます。
+  remember_dns_records
+  if [[ -n "$SENDING_DOMAIN_ID" ]]; then
+    record_made found sending-domain "$ZONE/$SENDING_DOMAIN" "$SENDING_DOMAIN_ID"
+  else
     # 送信を止めてあるドメインは、同じコマンドで、送信できる状態に戻ります。
-    if ! cf_try_change email-sending subdomains create --zone "$(zone_ref)" --name "$SENDING_DOMAIN"; then
+    if ! cf_try_create sending-domain "$ZONE/$SENDING_DOMAIN" email-sending subdomains create --zone "$(zone_ref)" --name "$SENDING_DOMAIN"; then
       show_cf_failure email-sending subdomains create --zone "$(zone_ref)" --name "$SENDING_DOMAIN"
       return 1
     fi
@@ -374,16 +407,20 @@ register_sending_domain() {
       problem 'Cloudflare の応答から、登録したドメインの ID を読めませんでした。'
       return 1
     fi
+    record_made created sending-domain "$ZONE/$SENDING_DOMAIN" "$SENDING_DOMAIN_ID"
   fi
 
   # 送信に使う DNS レコード（MX、SPF、DKIM、DMARC）のうち、足りないものを足します。
   # 送信に使う名前に、Cloudflare のものでない MX レコードなどがあると、Cloudflare はこの操作を断ります。
   if ! cf_try_change email-sending subdomains dns fix "$SENDING_DOMAIN_ID" --zone "$(zone_ref)"; then
     show_cf_failure email-sending subdomains dns fix "$SENDING_DOMAIN_ID" --zone "$(zone_ref)"
+    record_dns_records
     return 1
   fi
-  if [[ $DRY_RUN -eq 0 ]] && ! sending_dns_is_ready "$CF_OUT"; then
-    problem "送信に使う DNS レコードが、まだそろっていません（$(json_query "$CF_OUT" "[d && d.result && d.success !== undefined ? d.result : d].map(dns => dns?.errors?.map(error => error.code).join('、') || dns?.status || '状態は不明')[0]")）。"
+  local dns="$CF_OUT"
+  record_dns_records
+  if [[ $DRY_RUN -eq 0 ]] && ! sending_dns_is_ready "$dns"; then
+    problem "送信に使う DNS レコードが、まだそろっていません（$(json_query "$dns" "[d && d.result && d.success !== undefined ? d.result : d].map(dns => dns?.errors?.map(error => error.code).join('、') || dns?.status || '状態は不明')[0]")）。"
     return 1
   fi
   changed "通知メールの送信に使う DNS レコード（$SENDING_DOMAIN）"
@@ -399,11 +436,17 @@ register_destination() {
   fi
   local found
   found="$(json_query "$CF_OUT" "rows.find(row => row.email === $(js_string "$ALERT_EMAIL_TO"))")"
+  # 一覧には、確認済みの宛先だけが入ります。確認していない宛先は、別に問い合わせます。
+  if [[ -z "$found" ]] && cf_read email-routing addresses list --per-page 50 --verified false; then
+    found="$(json_query "$CF_OUT" "rows.find(row => row.email === $(js_string "$ALERT_EMAIL_TO"))")"
+  fi
+  if [[ -n "$found" ]]; then record_made found address "$ALERT_EMAIL_TO" "$(json_query "$found" 'd.id ?? d.tag')"; fi
   if [[ -n "$found" ]] && json_true "$found" 'd.verified'; then
     kept "通知メールの宛先 $ALERT_EMAIL_TO（確認済み）"
     return 0
   fi
-  if [[ -z "$found" ]] && cf_try_change email-routing addresses create --email "$ALERT_EMAIL_TO"; then
+  if [[ -z "$found" ]] && cf_try_create address "$ALERT_EMAIL_TO" email-routing addresses create --email "$ALERT_EMAIL_TO"; then
+    if [[ $DRY_RUN -eq 0 ]]; then record_made created address "$ALERT_EMAIL_TO" "$(json_query "$CF_OUT" '(d && d.result && d.success !== undefined ? d.result : d)?.id')"; fi
     changed "通知メールの宛先 $ALERT_EMAIL_TO（確認のメールを送信）"
   fi
   note "$ALERT_EMAIL_TO に届いた確認のメールで「Verify email address」を選ぶと、確認済みになります。この操作は、省いてもかまいません。"

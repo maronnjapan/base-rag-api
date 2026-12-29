@@ -2,7 +2,7 @@
 # shellcheck shell=bash
 #
 # 準備の手順です。必要なコマンド、設定、サインイン、ゾーンを確かめます。
-# setup.sh が読み込みます。単体では実行しません。
+# setup.sh と destroy.sh が読み込みます。単体では実行しません。
 
 # 本番にデプロイする Worker です。この順にデプロイします。
 PRODUCTION_WORKERS=(state audit auth api monitor)
@@ -17,7 +17,17 @@ step_prereq() {
   # Node.js、openssl、curl は、設定ファイルを読む前に ensure_tools で確かめてあります。
   note "Node.js $(node -p process.versions.node)"
   note "$(openssl version)"
+  install_dependencies
+  show_cf_version
+}
 
+# 作業の記録を書いてよいかどうかを返します。
+#   destroy.sh では、作業の記録がまだないときは書きません。何も作っていないフォルダーに、記録を残さないようにするためです。
+keeps_record() { [[ $SAVE_SETTINGS -eq 1 || -f "$STATE_FILE" ]]; }
+
+# 依存パッケージが入っていないか古いときに、入れます。
+INSTALLED_DEPENDENCIES=0
+install_dependencies() {
   local worker need_install=0
   cf_available || need_install=1
   # pnpm は、入れたときの pnpm-lock.yaml の写しを node_modules に残します。リポジトリを更新して内容が変わったら、入れ直します。
@@ -34,6 +44,11 @@ step_prereq() {
       note "--dry-run なので実行しません: (cd $(quote_args "$REPO_ROOT") && npx -y $pnpm install --frozen-lockfile)"
     else
       note "依存パッケージが入っていないか、古いので、${pnpm} で入れます。"
+      # 1 つも入っていない状態から入れるときだけ、スクリプトが入れたものとして記録します。
+      if [[ ! -d "$REPO_ROOT/node_modules" ]] && ! compgen -G "$WORKERS_DIR/*/node_modules" >/dev/null; then
+        INSTALLED_DEPENDENCIES=1
+        if keeps_record; then record_made created deps node_modules; fi
+      fi
       until (cd "$REPO_ROOT" && npx -y "$pnpm" install --frozen-lockfile); do
         problem '依存パッケージを入れられませんでした。上のエラーを確かめてください。'
         ask_retry || exit 1
@@ -41,11 +56,13 @@ step_prereq() {
       changed "依存パッケージ（${pnpm} install）"
     fi
   fi
+}
 
+CF_VERSION=''
+show_cf_version() {
   if cf_available; then
-    local version
-    version="$("$CF_BIN" --version </dev/null 2>/dev/null)" || die "cf を実行できませんでした: $CF_BIN"
-    note "cf $version"
+    CF_VERSION="$("$CF_BIN" --version </dev/null 2>/dev/null)" || die "cf を実行できませんでした: $CF_BIN"
+    note "cf $CF_VERSION"
   elif [[ $DRY_RUN -eq 1 ]]; then
     note 'cf がまだ入っていません。サインインの確認と、Cloudflare への問い合わせは行わずに進みます。'
   else
@@ -59,6 +76,13 @@ step_prereq() {
 
 valid_zone() {
   [[ "$1" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$ ]]
+}
+
+# 名前の先頭に付ける文字を確かめます。
+check_prefix() {
+  local prefix="${RAG_STACK_PREFIX:-rag}"
+  [[ "$prefix" =~ ^[a-z][a-z0-9-]{0,19}$ ]] || die "RAG_STACK_PREFIX の値を使えません: $prefix" \
+    '小文字の英字で始め、小文字の英字、数字、ハイフンだけを使って、20 文字までにしてください。Worker とリソースの名前の先頭に付きます。'
 }
 
 step_settings() {
@@ -90,9 +114,7 @@ step_settings() {
   valid_zone "$RAG_ZONE" || die "RAG_ZONE の値を、ドメインの名前として読めません: $RAG_ZONE" \
     'example.com のように、小文字のドメインの名前だけを書いてください。'
 
-  local prefix="${RAG_STACK_PREFIX:-rag}"
-  [[ "$prefix" =~ ^[a-z][a-z0-9-]{0,19}$ ]] || die "RAG_STACK_PREFIX の値を使えません: $prefix" \
-    '小文字の英字で始め、小文字の英字、数字、ハイフンだけを使って、20 文字までにしてください。Worker とリソースの名前の先頭に付きます。'
+  check_prefix
 
   if [[ -z "$(setting RAG_MTLS)" && $INTERACTIVE -eq 1 ]]; then
     note 'サーバーから、クライアント証明書を使って接続できるようにするかどうかを決めます（mTLS）。'
@@ -169,15 +191,29 @@ api_token_steps() {
 3. トークンを作り、表示された値をコピーします。値は 1 回だけ表示されます。"
 }
 
+# サインインの案内に使う文です。destroy.sh は、消す作業に合う文に変えます。
+SIGNIN_PURPOSE='このスクリプトは、cf コマンドで Cloudflare のリソースを作ります。'
+SIGNIN_DRY_RUN='--dry-run なので、今の状態を問い合わせずに、作るものをすべて表示します。'
+
+# スクリプトがサインインしたことと、API トークンを案内したことを記録します。
+SIGNED_IN_BY_SCRIPT=0
+record_signin() {
+  SIGNED_IN_BY_SCRIPT=1
+  if keeps_record; then record_made created signin cf; fi
+}
+remember_api_token() {
+  if keeps_record; then state_set guided.api-token yes; fi
+}
+
 signin_guide() {
   manual_guide 'Cloudflare にサインインする' \
-    'このスクリプトは、cf コマンドで Cloudflare のリソースを作ります。
-そのために、cf があなたのアカウントを操作できるようにします。' \
+    "$SIGNIN_PURPOSE
+そのために、cf があなたのアカウントを操作できるようにします。" \
     'サインインには、本人がブラウザーで許可するか、本人が API トークンを発行する必要があります。
 スクリプトが代わりに行うことはできません。' \
     "API トークンを作るページ: $(api_token_url)" \
     "端末から実行できるとき
-  端末から setup.sh を実行すると、ブラウザーでの許可と API トークンの入力のどちらかを選べます。
+  端末から $SCRIPT_NAME を実行すると、ブラウザーでの許可と API トークンの入力のどちらかを選べます。
 
 端末から実行できないとき（CI など）
 $(indent_text "$(api_token_steps)")
@@ -191,9 +227,11 @@ signin_interactively() {
     note '環境変数 CLOUDFLARE_API_TOKEN のトークンでは、サインインできませんでした。別の方法でサインインします。'
     unset CLOUDFLARE_API_TOKEN
   fi
-  note 'このスクリプトは、cf コマンドで Cloudflare のリソースを作ります。cf があなたのアカウントを操作できるように、サインインします。'
+  note "${SIGNIN_PURPOSE}cf があなたのアカウントを操作できるように、サインインします。"
   note 'アカウントをまだ持っていないときは、先に https://dash.cloudflare.com/sign-up で作ってください。'
+  local record
   while true; do
+    record=''
     note '1. ブラウザーで許可する。ブラウザーが開かないときは、表示された URL を、ほかの機器のブラウザーで開いてもかまいません'
     note '2. API トークンを入力する'
     ask 'サインインの方法の番号（やめるときは s）' 1
@@ -201,6 +239,7 @@ signin_interactively() {
       1)
         # ブラウザーでの許可を待つので、端末につないだまま実行します。
         (cd "$REPO_ROOT" && "$CF_BIN" auth login) || note 'cf auth login が失敗しました。'
+        record=login
         ;;
       2)
         say ''
@@ -212,17 +251,28 @@ signin_interactively() {
         # この実行のあいだだけ使います。ファイルには書きません。
         export CLOUDFLARE_API_TOKEN="$REPLY_TEXT"
         REPLY_TEXT=''
+        record=token
         ;;
       s | S) return 1 ;;
       *) continue ;;
     esac
-    if cf_signed_in; then return 0; fi
+    if cf_signed_in; then
+      # destroy.sh が、サインアウトするか、API トークンの消し方を案内するために使います。
+      if [[ "$record" == login ]]; then record_signin; else remember_api_token; fi
+      return 0
+    fi
     unset CLOUDFLARE_API_TOKEN
     note 'サインインを確かめられませんでした。もう一度、方法を選んでください。'
   done
 }
 
 step_signin() {
+  sign_in
+  if [[ $CF_SIGNED_IN -eq 1 ]]; then begin_account_record; fi
+}
+
+# サインインしていることと、操作するアカウントを確かめます。
+sign_in() {
   if ! cf_available; then
     CF_SIGNED_IN=0
     return 0
@@ -233,12 +283,15 @@ step_signin() {
   elif [[ $DRY_RUN -eq 1 ]]; then
     CF_SIGNED_IN=0
     note 'Cloudflare にサインインしていません。'
-    note '--dry-run なので、今の状態を問い合わせずに、作るものをすべて表示します。'
+    note "$SIGNIN_DRY_RUN"
     return 0
   elif [[ $INTERACTIVE -eq 1 ]] && signin_interactively; then
     CF_SIGNED_IN=1
   else
-    if [[ $INTERACTIVE -ne 1 ]]; then signin_guide; fi
+    if [[ $INTERACTIVE -ne 1 ]]; then
+      signin_guide
+      remember_api_token
+    fi
     MANUAL_ITEMS+=('signin|Cloudflare にサインインする')
     stop_for_manual 'Cloudflare にサインインする'
   fi
@@ -353,6 +406,7 @@ step_zone() {
   fi
 
   if zone_is_active; then
+    record_made found zone "$ZONE" "$ZONE_ID"
     kept "ゾーン $ZONE（有効です。プラン: ${ZONE_PLAN:-不明}）"
     zone_notes
     return 0
@@ -366,13 +420,16 @@ Worker に付けるホスト名、WAF のルール、クライアント証明書
 ネームサーバーの切り替えが反映されるまでは、active になりません。
 待つあいだにこのスクリプトを止めてもかまいません。もう一度実行すると、ここから続けられます。'
 
-  if [[ -z "$ZONE_STATUS" ]]; then
+  if [[ -n "$ZONE_STATUS" ]]; then
+    record_made found zone "$ZONE" "$ZONE_ID"
+  else
     # ゾーンがまだありません。追加はスクリプトでも行えるので、行ってよいかを確かめます。
     note "ゾーン $ZONE は、まだ Cloudflare に登録されていません。"
     if [[ $DRY_RUN -eq 0 ]] && confirm "ゾーン $ZONE を、このスクリプトで Cloudflare に追加しますか（プランは Free）" y; then
-      cf_change zones create --name "$ZONE" --account-id "$CLOUDFLARE_ACCOUNT_ID" --type full
+      cf_create zone "$ZONE" zones create --name "$ZONE" --account-id "$CLOUDFLARE_ACCOUNT_ID" --type full
       changed "ゾーン $ZONE（Cloudflare に追加）"
       zone_is_active || true
+      record_made created zone "$ZONE" "$ZONE_ID"
     fi
   fi
 
@@ -397,7 +454,11 @@ ${ZONE_NAMESERVERS:-     （ネームサーバーの名前を取得できませ�
 2. 書き換えたら、反映されるまで待ちます。今の状態は ${ZONE_STATUS} です。" \
       "$verification"
   fi
-  if [[ "$MANUAL_RESULT" == done ]]; then zone_notes; fi
+  if [[ "$MANUAL_RESULT" == done ]]; then
+    # 利用者が手で追加したゾーンは、はじめからあったものとして記録します。
+    record_made found zone "$ZONE" "$ZONE_ID"
+    zone_notes
+  fi
 }
 
 # ゾーンが決まったあとに、アカウントとプランの注意を出します。
@@ -406,4 +467,6 @@ zone_notes() {
     attention "ゾーン $ZONE は、CLOUDFLARE_ACCOUNT_ID とは別のアカウントにあります。Worker とゾーンは、同じアカウントに置いてください。"
   fi
   state_set zone.id "$ZONE_ID"
+  # production.env をなくしても、destroy.sh がどのゾーンに構築したかを確かめられるようにします。
+  state_set zone.name "$ZONE"
 }
