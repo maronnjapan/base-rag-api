@@ -22,10 +22,18 @@ const AUTH_PATHS = [
   '/.well-known/oauth-authorization-server',
   '/.well-known/jwks.json',
 ]
-/** クライアント証明書を求めるホストで、認可サーバーが応答するパスです。 */
-const AUTH_MTLS_PATHS = ['/token', '/revoke']
-/** 1 つの IP アドレスからの回数を数えるパスです。Free プランの式で使える項目は、パスだけです。 */
-const RATE_LIMITED_PATHS = ['/login', '/token', '/rag']
+/**
+ * クライアント証明書を求めるホストで、認可サーバーが POST に応答するパスです。
+ * クライアントが直接呼ぶエンドポイントだけを置きます。認可コードフローのクライアントも証明書を使えるように、PAR と UserInfo も入れています。
+ */
+const AUTH_MTLS_POST_PATHS = ['/token', '/revoke', '/par', '/userinfo']
+/** 同じホストで、GET にも応答するパスです。 */
+const AUTH_MTLS_GET_PATH = '/userinfo'
+/**
+ * 1 つの IP アドレスからの回数を数えるパスです。この構成が応答するすべてのパスを数えます。
+ * Free プランの式で使える項目はパスだけで、ホスト名を書けません。そのため、対象はパスの一覧で決めます。
+ */
+const RATE_LIMITED_PATHS = [...AUTH_PATHS, '/rag']
 
 /** Free プランのゾーンに置けるカスタムルールの数です。 */
 export const FREE_CUSTOM_RULE_LIMIT = 5
@@ -64,8 +72,8 @@ export function customRules(stack) {
   if (stack.mtls) {
     block(
       'auth_mtls_paths',
-      `${stack.prefix}: 証明書を求める認可サーバーは POST /token と POST /revoke だけを受け付ける`,
-      `(http.host eq ${quote(stack.authMtlsHost)} and not (http.request.method eq "POST" and http.request.uri.path in ${setOf(AUTH_MTLS_PATHS)}))`,
+      `${stack.prefix}: 証明書を求める認可サーバーは決めたパスとメソッドだけを受け付ける`,
+      `(http.host eq ${quote(stack.authMtlsHost)} and not ((http.request.method eq "POST" and http.request.uri.path in ${setOf(AUTH_MTLS_POST_PATHS)}) or (http.request.method eq "GET" and http.request.uri.path eq ${quote(AUTH_MTLS_GET_PATH)})))`,
     )
     // 失効した証明書でも cert_verified は true になるので、cert_revoked も確かめます。
     block(

@@ -326,25 +326,67 @@ domain_in_zone() {
   [[ "$1" == "$ZONE" || "$1" == *".$ZONE" ]]
 }
 
-# sending_domain_is_ready: 送信元のドメインが、Email Service に登録されているかどうかを返します。
+# 通知メールの送信元のドメインと、Email Service での ID です。登録していないときと、送信を止めてあるときは、ID を空にします。
 SENDING_DOMAIN=''
-sending_domain_is_ready() {
-  cf_read email-sending subdomains list --zone "$(zone_ref)" || return 1
-  json_true "$CF_OUT" "rows.some(row => row.name === $(js_string "$SENDING_DOMAIN") && row.enabled !== false)"
+SENDING_DOMAIN_ID=''
+
+# sending_dns_is_ready <JSON>: dns status か dns fix の応答から、送信に使う DNS レコードがそろっているかどうかを返します。
+#   状態が ready か unlocked なら、必要なレコードがそろっています。
+#   DMARC のレコードは、利用者が消したり変えたりしてよいと資料にあるので、問題が DMARC だけのときも、そろっているとみなします。
+#   出典: https://developers.cloudflare.com/api/email-sending/subdomains/dns/methods/status/
+#         https://developers.cloudflare.com/email-service/configuration/domains/
+sending_dns_is_ready() {
+  json_true "$1" "[d && d.result && d.success !== undefined ? d.result : d].some(dns => ['ready', 'unlocked'].includes(dns?.status) || (dns?.errors?.length > 0 && dns.errors.every(error => String(error.code).startsWith('dmarc.'))))"
 }
 
-# 送信元のドメインを Email Service に登録します。できなければ 0 以外を返します。
+# 送信元のドメインが Email Service に登録され、送信に使う DNS レコードがそろっているかどうかを返します。
+#   一覧の項目は、name（ドメイン）、tag（ID）、enabled（送信できるか）を持ちます。
+sending_domain_is_ready() {
+  SENDING_DOMAIN_ID=''
+  cf_read email-sending subdomains list --zone "$(zone_ref)" || return 1
+  SENDING_DOMAIN_ID="$(json_query "$CF_OUT" "rows.find(row => row.name === $(js_string "$SENDING_DOMAIN") && row.enabled !== false)?.tag")"
+  [[ -n "$SENDING_DOMAIN_ID" ]] || return 1
+  cf_read email-sending subdomains dns status "$SENDING_DOMAIN_ID" --zone "$(zone_ref)" || return 1
+  sending_dns_is_ready "$CF_OUT"
+}
+
+# 送信元のドメインを Email Service に登録し、送信に使う DNS レコードを足します。できなければ 0 以外を返します。
 register_sending_domain() {
   if can_lookup && sending_domain_is_ready; then
     kept "通知メールの送信元のドメイン $SENDING_DOMAIN"
     return 0
   fi
   domain_in_zone "$SENDING_DOMAIN" || return 1
-  if ! cf_try_change email-sending subdomains create --zone "$(zone_ref)" --name "$SENDING_DOMAIN"; then
-    show_cf_failure email-sending subdomains create --zone "$(zone_ref)" --name "$SENDING_DOMAIN"
+
+  if [[ -z "$SENDING_DOMAIN_ID" ]]; then
+    # 送信を止めてあるドメインは、同じコマンドで、送信できる状態に戻ります。
+    if ! cf_try_change email-sending subdomains create --zone "$(zone_ref)" --name "$SENDING_DOMAIN"; then
+      show_cf_failure email-sending subdomains create --zone "$(zone_ref)" --name "$SENDING_DOMAIN"
+      return 1
+    fi
+    changed "通知メールの送信元のドメイン $SENDING_DOMAIN（Email Service に登録）"
+    if [[ $DRY_RUN -eq 1 ]]; then
+      note "--dry-run なので実行しません: cf email-sending subdomains dns fix <登録したドメインの ID> --zone $(zone_ref)"
+      return 0
+    fi
+    SENDING_DOMAIN_ID="$(json_query "$CF_OUT" '(d && d.result && d.success !== undefined ? d.result : d)?.tag')"
+    if [[ -z "$SENDING_DOMAIN_ID" ]]; then
+      problem 'Cloudflare の応答から、登録したドメインの ID を読めませんでした。'
+      return 1
+    fi
+  fi
+
+  # 送信に使う DNS レコード（MX、SPF、DKIM、DMARC）のうち、足りないものを足します。
+  # 送信に使う名前に、Cloudflare のものでない MX レコードなどがあると、Cloudflare はこの操作を断ります。
+  if ! cf_try_change email-sending subdomains dns fix "$SENDING_DOMAIN_ID" --zone "$(zone_ref)"; then
+    show_cf_failure email-sending subdomains dns fix "$SENDING_DOMAIN_ID" --zone "$(zone_ref)"
     return 1
   fi
-  changed "通知メールの送信元のドメイン $SENDING_DOMAIN（Email Service に登録）"
+  if [[ $DRY_RUN -eq 0 ]] && ! sending_dns_is_ready "$CF_OUT"; then
+    problem "送信に使う DNS レコードが、まだそろっていません（$(json_query "$CF_OUT" "[d && d.result && d.success !== undefined ? d.result : d].map(dns => dns?.errors?.map(error => error.code).join('、') || dns?.status || '状態は不明')[0]")）。"
+    return 1
+  fi
+  changed "通知メールの送信に使う DNS レコード（$SENDING_DOMAIN）"
   note 'DNS レコードが反映されるまで、通常は 5 分から 15 分、長いときは 24 時間かかります。それまでは、通知メールを送れないことがあります。'
 }
 
@@ -384,13 +426,16 @@ step_alert_email() {
     manual_step alert-email later '?sending_domain_is_ready' '監視の通知メールの送信元を登録する' \
       "Monitor Worker が異常を見つけたときに、$ALERT_EMAIL_FROM から $ALERT_EMAIL_TO へメールを送れるようにします。
 Worker からのメールの送信には、Cloudflare Email Service（Email Sending）を使います。" \
-      "スクリプトは、送信元のドメイン $SENDING_DOMAIN を cf コマンドで登録できませんでした。
-ゾーン $ZONE の外のドメインか、Cloudflare が受け付けなかった（上のエラー）ためです。" \
+      "スクリプトは、送信元のドメイン $SENDING_DOMAIN と、送信に使う DNS レコードを、cf コマンドで登録できませんでした。
+$SENDING_DOMAIN がゾーン $ZONE の外のドメインのときは、登録できません。
+送信に使う名前（cf-bounce.$SENDING_DOMAIN など）に、Cloudflare のものでない MX レコードや、重複した SPF、DKIM、DMARC のレコードがあるときも、登録できません。" \
       'https://dash.cloudflare.com/?to=/:account/email-service/sending' \
       "1. 上のページで Onboard Domain を選びます。
 2. $SENDING_DOMAIN を選び、画面の案内に従って DNS レコードを足します。
+3. 送信に使う名前にほかのレコードがあって登録できないときは、次のページで名前を確かめて、そのレコードを整理します。
+   $SENDING_DOMAIN で受信に使っている MX レコードは、送信には使わないので、消さないでください。
   詳しい手順: https://developers.cloudflare.com/email-service/configuration/domains/" \
-      'スクリプトが cf email-sending subdomains list で、登録を確かめます。ゾーンの外のドメインは確かめられません。'
+      'スクリプトが cf email-sending subdomains で、登録と DNS レコードを確かめます。ゾーンの外のドメインは確かめられません。'
   fi
   register_destination
   note '2 つのアドレスは、このあとの deploy の手順で Monitor Worker に反映されます。'

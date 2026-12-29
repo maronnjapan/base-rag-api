@@ -38,9 +38,9 @@ const DEFAULT_STATE = {
   certificates: [],
   mtlsHostnames: [],
   spendPolicies: [],
+  alertPolicies: [],
   emailAddresses: [],
   sendingDomains: [],
-  alertPolicies: [],
   r2Enabled: true,
   // ゾーンの状態を、何回調べたら active にするかです。ネームサーバーの切り替えが反映されるまでの時間の代わりです。
   zoneActivatesAfter: null,
@@ -338,31 +338,37 @@ switch (true) {
     save()
     out(state.emailAddresses.at(-1))
     break
+
+  // 項目の名前は、API の資料の応答（name、tag、enabled など）に合わせています。
+  // dnsErrors は、送信に使う DNS レコードの問題です。登録した直後は、必要なレコードがどれもない状態にします。
   case path === 'email-sending subdomains list':
     zoneOf()
     out(state.sendingDomains)
     break
-  case path === 'email-sending subdomains create':
+  case path === 'email-sending subdomains create': {
+    const zone = zoneOf()
+    const name = flags.name
+    if (name !== zone.name && !String(name).endsWith(`.${zone.name}`)) fail(`sending subdomain must belong to the zone: ${name}`)
+    let domain = state.sendingDomains.find(candidate => candidate.name === name)
+    if (domain) {
+      domain.enabled = true
+    } else {
+      domain = { tag: id('sending'), name, enabled: true, dkim_selector: 'cf-bounce', return_path_domain: `cf-bounce.${name}`, dnsErrors: ['mx.missing', 'spf.missing', 'dkim.missing', 'dmarc.missing'] }
+      state.sendingDomains.push(domain)
+    }
+    save()
+    out(domain)
+    break
+  }
+  case path.startsWith('email-sending subdomains dns '): {
     zoneOf()
-    state.sendingDomains.push({ id: id('sending'), name: flags.name, enabled: true })
+    const domain = state.sendingDomains.find(candidate => candidate.tag === positional[4])
+    if (!domain) fail(`sending subdomain not found: ${positional[4]}`)
+    if (positional[3] === 'fix') domain.dnsErrors = []
+    else if (positional[3] !== 'status') fail(`偽の cf が知らないコマンドです: cf ${command}`, 64)
     save()
-    out(state.sendingDomains.at(-1))
-    break
-
-  case path === 'alerting policies list':
-    out(state.alertPolicies)
-    break
-  case path === 'alerting policies create':
-    state.alertPolicies.push({ id: id('alert'), ...bodyOf(flags) })
-    save()
-    out({ id: state.alertPolicies.at(-1).id })
-    break
-  case path.startsWith('alerting policies update '): {
-    const policy = state.alertPolicies.find(candidate => candidate.id === positional[3])
-    if (!policy) fail(`policy not found: ${positional[3]}`)
-    Object.assign(policy, bodyOf(flags))
-    save()
-    out({ id: policy.id })
+    const status = { 0: 'ready', 4: 'unconfigured' }[domain.dnsErrors.length] ?? 'misconfigured'
+    out({ errors: domain.dnsErrors.map(code => ({ code })), records: [], status })
     break
   }
 
@@ -498,6 +504,33 @@ switch (true) {
     })
     save()
     out(policy)
+    break
+  }
+
+  case path === 'alerting policies list':
+    out(state.alertPolicies)
+    break
+  case path === 'alerting policies create':
+  case path.startsWith('alerting policies update '): {
+    const body = bodyOf(flags)
+    if (typeof body.name !== 'string' || typeof body.enabled !== 'boolean' || typeof body.alert_type !== 'string') fail('name, alert_type and enabled are required')
+    const dollars = body.filters?.total_spend_dollars
+    // billing_budget_alert は、金額を 0 より大きい数の文字列で、ちょうど 1 つ受け取ります。
+    if (body.alert_type === 'billing_budget_alert' && !(Array.isArray(dollars) && dollars.length === 1 && typeof dollars[0] === 'string' && Number(dollars[0]) > 0)) {
+      fail('filters.total_spend_dollars must hold exactly one value greater than zero')
+    }
+    if (path === 'alerting policies create') {
+      const policy = { id: id('alert'), ...body }
+      state.alertPolicies.push(policy)
+      save()
+      out({ id: policy.id })
+      break
+    }
+    const policy = state.alertPolicies.find(candidate => candidate.id === positional[3])
+    if (!policy) fail(`policy not found: ${positional[3]}`)
+    Object.assign(policy, body)
+    save()
+    out({ id: policy.id })
     break
   }
 

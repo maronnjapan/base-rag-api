@@ -48,7 +48,7 @@ const request = {
   cf: { bin: env.REG_CF_BIN, cwd: env.REG_CF_CWD, databaseId: env.REG_DATABASE_ID },
   known: JSON.parse(env.REG_KNOWN || "{}"),
 }
-if (env.REG_APP_ID) request.app = { clientId: env.REG_APP_ID, clientName: env.REG_APP_NAME, redirectUris: list(env.REG_APP_REDIRECT_URIS) }
+if (env.REG_APP_ID) request.app = { clientId: env.REG_APP_ID, clientName: env.REG_APP_NAME, redirectUris: list(env.REG_APP_REDIRECT_URIS), certificateFile: env.REG_APP_CERTIFICATE || undefined }
 if (env.REG_ADMIN_ID) request.admin = { clientId: env.REG_ADMIN_ID, clientName: env.REG_ADMIN_NAME, certificateFile: env.REG_ADMIN_CERTIFICATE }
 if (env.REG_MONITOR_ID) request.monitor = { clientId: env.REG_MONITOR_ID, clientName: env.REG_MONITOR_NAME, secretName: "PROBE_CLIENT_SECRET" }
 if (env.REG_USER_ID) {
@@ -163,7 +163,7 @@ step_register() {
 
   # 1. 定期試験のクライアント。Monitor Worker が、トークンの発行から回答までを 15 分ごとに試すために使います。
   export REG_MONITOR_ID="$MONITOR_CLIENT_ID" REG_MONITOR_NAME="$PREFIX の定期試験"
-  unset REG_APP_ID REG_ADMIN_ID REG_USER_ID
+  unset REG_APP_ID REG_APP_CERTIFICATE REG_ADMIN_ID REG_USER_ID
 
   # 2. アプリのクライアント。利用者がログインして質問するアプリです。
   uris="$(setting RAG_APP_REDIRECT_URIS)"
@@ -179,12 +179,18 @@ step_register() {
     if [[ -n "$REPLY_TEXT" ]]; then
       uris="$REPLY_TEXT"
       save_setting RAG_APP_REDIRECT_URIS "$uris"
-      if [[ -z "$(setting RAG_CORS_ORIGINS)" ]]; then ask_cors_origins "$uris"; fi
+      # 証明書を使うアプリでは、アプリのサーバーが認可サーバーと API を呼ぶので、ブラウザーからの呼び出しを許可するかどうかを尋ねません。
+      if [[ "$APP_SENDER" != mtls && -z "$(setting RAG_CORS_ORIGINS)" ]]; then ask_cors_origins "$uris"; fi
     fi
   fi
   if [[ -n "$uris" ]]; then
     valid_redirect_uris "$uris" || die "RAG_APP_REDIRECT_URIS の値を、リダイレクト URI として読めません: $uris" \
       'https:// で始まる URL を、コンマで区切って書いてください。手元の開発用には http://localhost も使えます。'
+  fi
+  if [[ "$APP_SENDER" == mtls ]]; then
+    # 登録にはクライアント証明書が要るので、証明書を発行する mtls の手順で登録します。
+    note "アプリのクライアント $app_id は、クライアント証明書を発行する mtls の手順で登録します（RAG_APP_SENDER=mtls）。"
+  elif [[ -n "$uris" ]]; then
     export REG_APP_ID="$app_id" REG_APP_NAME="$PREFIX のアプリ" REG_APP_REDIRECT_URIS="$uris"
   elif [[ $DRY_RUN -eq 1 ]]; then
     note 'RAG_APP_REDIRECT_URIS が設定されていないので、アプリのクライアントは登録の予定に入れません。'
@@ -250,7 +256,7 @@ step_register() {
     note '  read -rs RAG_FIRST_USER_PASSWORD && export RAG_FIRST_USER_PASSWORD'
     note "  $SETUP_COMMAND --step register"
     if [[ -n "$uris" ]]; then
-      attention 'アプリのクライアントは登録しましたが、ログインできる利用者がいません。RAG_FIRST_USER_ID を設定して、register の手順を実行してください。'
+      attention 'アプリにログインできる利用者が、まだいません。RAG_FIRST_USER_ID を設定して、register の手順を実行してください。'
     fi
   fi
 
@@ -434,7 +440,7 @@ step_rate_limit() {
   if [[ "$creates" != 0 && "$others" -ge $FREE_RATE_LIMIT_RULES ]]; then
     manual_step rate-limit later rate_limit_rule_fits 'レート制限ルールを置けるように、今のルールを整理する' \
       "同じ IP アドレスからの大量のリクエストを、Worker に届く前に減らすルールを置きます。
-対象は /login、/token、/rag の 3 つのパスで、10 秒に 50 回を超えると 10 秒のあいだ拒否します。" \
+対象は、この構成が応答するすべてのパス（認可サーバーのパスと /rag）です。合わせて 10 秒に 50 回を超えると、10 秒のあいだ拒否します。" \
       "ゾーン $ZONE には、すでに別のレート制限ルールが ${others} 件あります。
 Free プランのゾーンに置けるレート制限ルールは ${FREE_RATE_LIMIT_RULES} 件までです（https://developers.cloudflare.com/waf/rate-limiting-rules/）。
 今のルールを消してよいかどうかは、スクリプトでは決められません。" \
@@ -450,5 +456,5 @@ Free プランのゾーンに置けるレート制限ルールは ${FREE_RATE_LI
 
   apply_rules "$RATE_LIMIT_PHASE" 'default'
   confirm_rules ratelimit "$RATE_LIMIT_PHASE"
-  note 'このルールは、式にホスト名を書けません。同じゾーンにあるほかのサイトの /login、/token、/rag にも適用されます。'
+  note 'このルールは、式にホスト名を書けません。同じゾーンにあるほかのサイトの同じパス（/login、/token、/rag など）にも適用されます。'
 }

@@ -399,7 +399,8 @@ step_summary() {
   note "設定: $ENV_FILE"
   note "シークレットの保管ファイル: $SECRETS_FILE"
   note "作業の記録: $STATE_FILE"
-  if [[ "$MTLS" == on ]]; then note "クライアント証明書と秘密鍵: $STATE_DIR/admin-client.pem、$STATE_DIR/admin-client.key"; fi
+  if [[ "$MTLS" == on ]]; then note "管理用のサーバーのクライアント証明書と秘密鍵: $STATE_DIR/admin-client.pem、$STATE_DIR/admin-client.key"; fi
+  if [[ "$APP_SENDER" == mtls ]]; then note "アプリのサーバーのクライアント証明書と秘密鍵: $STATE_DIR/app-client.pem、$STATE_DIR/app-client.key"; fi
   note 'シークレットの保管ファイルと秘密鍵は、パスワード管理ツールなどの安全な場所に控えてください。'
   note 'なくすと、署名鍵と仮名の鍵を作り直すことになります。発行済みのトークンが使えなくなり、監査記録の利用者の仮名も変わります。'
 

@@ -109,7 +109,23 @@ export function certificateJwkOf(pem) {
 /** 依頼の内容から、registerClient() に渡すクライアントを組み立てます。 */
 export function clientRegistrationsOf(request, readSecret) {
   const clients = []
-  if (request.app) {
+  if (request.app?.certificateFile) {
+    // 利用者がログインするアプリのうち、サーバーで動いてクライアント証明書を持てるものです。
+    // 証明書でクライアントを認証し、利用者のアクセストークンを同じ証明書に結び付けます。
+    // リフレッシュトークンは証明書に結び付きませんが、登録した証明書で認証できるクライアントだけが使えます（RFC 8705 の 7.1 節）。
+    clients.push({
+      clientId: request.app.clientId,
+      clientName: request.app.clientName,
+      clientType: 'confidential',
+      redirectUris: request.app.redirectUris,
+      grantTypes: ['authorization_code', 'refresh_token'],
+      tokenEndpointAuthMethods: ['self_signed_tls_client_auth'],
+      scope: APP_SCOPE,
+      dpopBoundAccessTokens: false,
+      tlsClientCertificateBoundAccessTokens: true,
+      keys: { self_signed_tls_client_auth: { keys: [certificateJwkOf(readFileSync(request.app.certificateFile, 'utf8'))] } },
+    })
+  } else if (request.app) {
     clients.push({
       clientId: request.app.clientId,
       clientName: request.app.clientName,

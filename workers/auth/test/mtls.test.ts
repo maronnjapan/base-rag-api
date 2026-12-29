@@ -57,6 +57,8 @@ describe('mTLS（クライアント証明書）', () => {
     expect(metadata.mtls_endpoint_aliases).toEqual({
       token_endpoint: 'https://auth-mtls.example.com/token',
       revocation_endpoint: 'https://auth-mtls.example.com/revoke',
+      pushed_authorization_request_endpoint: 'https://auth-mtls.example.com/par',
+      userinfo_endpoint: 'https://auth-mtls.example.com/userinfo',
     })
     expect(metadata.tls_client_certificate_bound_access_tokens).toBe(true)
   })
@@ -87,8 +89,9 @@ describe('mTLS（クライアント証明書）', () => {
     expect((await tokenRequest(HOSTS.AUTH_MTLS_HOST, { headers })).status).toBe(401)
   })
 
-  it('証明書を求めるホストは、決めたパスの POST だけを受け付ける', async () => {
+  it('証明書を求めるホストは、決めたパスとメソッドだけを受け付ける', async () => {
     expect((await call('https://auth-mtls.example.com/authorize', { cf: tlsOf(fingerprintHex) }, HOSTS)).status).toBe(404)
     expect((await call('https://auth-mtls.example.com/token', { cf: tlsOf(fingerprintHex) }, HOSTS)).status).toBe(404)
+    expect((await call('https://auth-mtls.example.com/userinfo', { method: 'DELETE', cf: tlsOf(fingerprintHex) }, HOSTS)).status).toBe(404)
   })
 })

@@ -51,9 +51,15 @@ export function createApp(env: AuthEnv, dependencies: AppDependencies = {}): Hon
       requireSenderConstrainedAccessTokens: true,
       // Client Credentials で要求できる `audience` は、API だけにする。
       clientCredentialsAllowedAudiences: [env.API_AUDIENCE],
-      // 証明書で認証するクライアントには、クライアント証明書を求めるホストのエンドポイントを知らせる（RFC 8705 §5）。
+      // 証明書を使うクライアントには、クライアント証明書を求めるホストのエンドポイントを知らせる（RFC 8705 §5）。
+      // 認可コードフローのクライアントも証明書を使えるように、PAR と UserInfo も知らせる。
       mtlsEndpointAliases: mtlsHost
-        ? { token_endpoint: `https://${mtlsHost}/token`, revocation_endpoint: `https://${mtlsHost}/revoke` }
+        ? {
+            token_endpoint: `https://${mtlsHost}/token`,
+            revocation_endpoint: `https://${mtlsHost}/revoke`,
+            pushed_authorization_request_endpoint: `https://${mtlsHost}/par`,
+            userinfo_endpoint: `https://${mtlsHost}/userinfo`,
+          }
         : {},
       dpopSigningAlgValuesSupported: ['ES256'],
       dpopProofLeewaySeconds: 5,

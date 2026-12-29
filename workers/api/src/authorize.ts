@@ -20,7 +20,7 @@ import { accessTokenVerifier, type AccessTokenClaims } from './token.ts'
  * 送信者の確認。次の順に確かめ、どれかに失敗したら、費用のかかる処理に進まずに断る。
  *
  * 1. アクセストークン（署名、発行者、宛先、期限）。失敗は 401。
- * 2. 送信者の証明。アプリは DPoP、管理サーバーはクライアント証明書（mTLS）。失敗は 401。使用済みかどうかを確かめられないときは 503。
+ * 2. 送信者の証明。`API_HOST` では DPoP、`API_MTLS_HOST` ではクライアント証明書（mTLS）。失敗は 401。使用済みかどうかを確かめられないときは 503。
  * 3. 権限（`rag:query` と、検索できる資料の種類）。失敗は 403。`assertPermitted()` が確かめる。
  *
  * DPoP proof の検証には、maronn-oidc が Auth Worker に生成した関数を使う。認可サーバーと同じ規則で検証するためである。

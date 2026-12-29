@@ -79,7 +79,7 @@ const commandsOf = files => readLog(files).map(entry => entry.argv.join(' '))
 
 /** Cloudflare の設定を変えないコマンドです。 */
 const READ_ONLY =
-  /^(--version|auth whoami|build|accounts |zones list|d1 list|d1 migrations list|d1 query|queues list|ai run|r2 buckets list|r2 buckets (locks|lifecycle) get|vectorize list|ai-gateway gateways list|turnstile widgets (list|get)|email-routing addresses list|email-sending subdomains list|alerting policies list|rulesets (entrypoint get|list)|workers (versions|secrets) list|ssl client-certificates get|ssl certificate-authorities hostname-associations get|billing spend-policies list)/
+  /^(--version|auth whoami|build|accounts |zones list|d1 list|d1 migrations list|d1 query|queues list|ai run|r2 buckets list|r2 buckets (locks|lifecycle) get|vectorize list|ai-gateway gateways list|turnstile widgets (list|get)|email-routing addresses list|email-sending subdomains (list|dns status)|alerting policies list|rulesets (entrypoint get|list)|workers (versions|secrets) list|ssl client-certificates get|ssl certificate-authorities hostname-associations get|billing spend-policies list)/
 
 /** 記録の中で、設定を変えたコマンドだけを返します。d1 query は、SELECT でないものを数えます。 */
 function changingCommands(files) {
@@ -113,6 +113,8 @@ test('--list と --help は、設定がなくても表示できる', () => {
   for (const id of ['prereq', 'settings', 'signin', 'zone', 'd1', 'queues', 'r2', 'vectorize', 'ai-gateway', 'turnstile', 'secrets', 'alert-email', 'register', 'waf', 'rate-limit', 'deploy', 'mtls', 'spend', 'verify', 'summary']) {
     assert.match(list.stdout, new RegExp(`\\b${id}\\b`))
   }
+  // Workers Paid は契約済みを前提にするので、契約を確かめる手順はありません。
+  assert.doesNotMatch(list.stdout, /\bplan\b/)
   for (const script of ['setup.sh', 'control.sh', 'rotate-signing-key.sh']) {
     const help = run(files, script, ['--help'])
     assert.equal(help.status, 0, script)
@@ -124,9 +126,11 @@ test('--list と --help は、設定がなくても表示できる', () => {
 test('--dry-run は、サインインしていなくても全部の予定を表示し、何も作らない', () => {
   const files = environment({ state: { signedIn: false }, settings: null })
   const result = run(files, 'setup.sh', ['--dry-run'])
+  // 予定を表示するだけなので、手作業は残りません。
   assert.equal(result.status, 0, result.output)
   assert.match(result.stdout, /--dry-run なので実行しません: cf d1 create --name rag-auth/)
   assert.match(result.stdout, /予定: Worker rag-monitor（デプロイ）/)
+  assert.doesNotMatch(result.stdout, /手作業が必要です/)
   assert.ok(!existsSync(files.envFile))
   assert.ok(!existsSync(files.stateDir))
   assert.deepEqual(changingCommands(files), [])
@@ -176,8 +180,10 @@ test('構築、やり直し、鍵の入れ替え、運用の指示', async t => 
 
   await t.test('1 回の実行で、リソース、登録、ルール、Worker、証明書がそろう', () => {
     const result = run(files, 'setup.sh', ['--yes'], { RAG_FIRST_USER_PASSWORD: PASSWORD, ...API_KEYS })
+    // 入力がそろっていれば、手作業は残りません。
     assert.equal(result.status, 0, result.output)
     assert.match(result.stdout, /構築は済みました。残っている作業はありません。/)
+    assert.doesNotMatch(result.stdout, /手作業が必要です/)
     assert.match(result.stdout, /回答: インストールして使います。/)
     texts.firstRun = result.output
 
@@ -213,8 +219,9 @@ test('構築、やり直し、鍵の入れ替え、運用の指示', async t => 
       ['workers', 'notification', 1000, 'billing@example.test', true],
       ['durable_objects', 'notification', 1000, 'billing@example.test', true],
     ])
-    assert.deepEqual(state.alertPolicies.map(({ id: _id, name: _name, ...policy }) => policy), [
-      { alert_type: 'billing_budget_alert', enabled: true, filters: { total_spend_dollars: ['100'] }, mechanisms: { email: [{ id: 'billing@example.test' }] } },
+    // アカウント全体の利用額の通知（Budget alert）も、スクリプトが作ります。
+    assert.deepEqual(state.alertPolicies.map(({ id: _id, ...policy }) => policy), [
+      { name: 'rag: アカウント全体の利用額の通知', alert_type: 'billing_budget_alert', enabled: true, filters: { total_spend_dollars: ['100'] }, mechanisms: { email: [{ id: 'billing@example.test' }] } },
     ])
   })
 
@@ -518,20 +525,45 @@ test('R2 が有効でないと、申し込みのしかたを案内して止ま�
 })
 
 test('通知メールの送信元と宛先を、Email Service に登録する', () => {
-  const files = environment({ settings: ["RAG_ZONE='example.test'", "RAG_ALERT_EMAIL_TO='oncall@example.org'", "RAG_ALERT_EMAIL_FROM='monitor@mail.example.test'"] })
-  const result = run(files, 'setup.sh', ['--yes', '--step', 'alert-email'])
-  assert.equal(result.status, 0, result.output)
-  assert.deepEqual(cfState(files).sendingDomains.map(domain => domain.name), ['mail.example.test'])
-  assert.deepEqual(cfState(files).emailAddresses, [{ email: 'oncall@example.org', verified: null }])
-  clearLog(files)
-  assert.equal(run(files, 'setup.sh', ['--yes', '--step', 'alert-email']).status, 0)
-  assert.deepEqual(changingCommands(files), [])
+  const mail = (from, state = {}) => environment({ state, settings: ["RAG_ZONE='example.test'", "RAG_ALERT_EMAIL_TO='oncall@example.org'", `RAG_ALERT_EMAIL_FROM='${from}'`] })
+  const step = (files, ...args) => run(files, 'setup.sh', ['--yes', '--step', 'alert-email', ...args])
+  const domainsOf = files => cfState(files).sendingDomains.map(domain => [domain.name, domain.enabled, domain.dnsErrors])
 
-  const rejected = environment({ state: { failures: ['email-sending subdomains create'] }, settings: ["RAG_ZONE='example.test'", "RAG_ALERT_EMAIL_TO='oncall@example.org'", "RAG_ALERT_EMAIL_FROM='monitor@example.test'"] })
-  const manual = run(rejected, 'setup.sh', ['--yes', '--step', 'alert-email'])
+  // ドメインを登録し、送信に使う DNS レコードを足します。
+  const files = mail('monitor@mail.example.test')
+  const result = step(files)
+  assert.equal(result.status, 0, result.output)
+  assert.deepEqual(domainsOf(files), [['mail.example.test', true, []]])
+  assert.deepEqual(cfState(files).emailAddresses, [{ email: 'oncall@example.org', verified: null }])
+
+  // もう一度実行しても、何も変えません。利用者が DMARC のレコードを消していても、足し直しません。
+  for (const dnsErrors of [[], ['dmarc.missing']]) {
+    const state = cfState(files)
+    writeFileSync(files.cfState, JSON.stringify({ ...state, sendingDomains: state.sendingDomains.map(domain => ({ ...domain, dnsErrors })) }))
+    clearLog(files)
+    assert.equal(step(files).status, 0)
+    assert.deepEqual(changingCommands(files), [])
+  }
+
+  // DNS レコードを足せなかったときは、操作を案内します。次の実行では、足りないレコードだけを足します。
+  const interrupted = mail('monitor@example.test', { failOnce: ['email-sending subdomains dns fix'] })
+  const failed = step(interrupted)
+  assert.equal(failed.status, 3, failed.output)
+  assert.match(failed.output, /手作業が必要です: 監視の通知メールの送信元を登録する/)
+  clearLog(interrupted)
+  const resumed = step(interrupted)
+  assert.equal(resumed.status, 0, resumed.output)
+  assert.deepEqual(domainsOf(interrupted), [['example.test', true, []]])
+  assert.deepEqual(changingCommands(interrupted).map(command => command.split(' ').slice(0, 4).join(' ')), ['email-sending subdomains dns fix'])
+
+  // 登録できなかったときも、操作を案内します。ダッシュボードで済ませたと伝えると、同じコマンドをくり返しません。
+  const rejected = mail('monitor@example.test', { failures: ['email-sending subdomains create'] })
+  const manual = step(rejected)
   assert.equal(manual.status, 3)
   assert.match(manual.output, /email-service\/sending/)
-  assert.equal(run(rejected, 'setup.sh', ['--yes', '--step', 'alert-email', '--done', 'alert-email']).status, 0)
+  clearLog(rejected)
+  assert.equal(step(rejected, '--done', 'alert-email').status, 0)
+  assert.deepEqual(changingCommands(rejected), [])
 })
 
 test('端末では、設定がない状態から 1 回の実行で、質問に答えながら構築を終える', { skip: !hasTerminal && 'util-linux の script がありません' }, async () => {
@@ -618,4 +650,66 @@ test('端末では、済んだことをスクリプトから確かめられな�
   const again = run(files, 'setup.sh', ['--yes', '--step', 'spend'])
   assert.equal(again.status, 0, again.output)
   assert.ok(!again.output.includes('手作業が必要です'), again.output)
+})
+
+test('メールの送信元、Budget alert、証明書を使うアプリを、スクリプトだけで用意する', () => {
+  const settings = [
+    "RAG_ZONE='example.test'",
+    "RAG_APP_REDIRECT_URIS='https://bff.example.test/callback'",
+    "RAG_APP_SENDER='mtls'",
+    "RAG_ALERT_EMAIL_TO='ops@example.test'",
+    "RAG_ALERT_EMAIL_FROM='alert@example.test'",
+    "RAG_SPEND_ALERT_EMAIL='billing@example.test'",
+    "RAG_BUDGET_ALERT_USD='120'",
+  ]
+  const files = environment({ settings })
+  const result = run(files, 'setup.sh', ['--yes'], API_KEYS)
+  assert.equal(result.status, 0, result.output)
+  assert.doesNotMatch(result.stdout, /手作業が必要です/)
+
+  const state = cfState(files)
+  // 送信元のドメインを登録し、送信に使う DNS レコードを足します。
+  assert.deepEqual(state.sendingDomains.map(domain => [domain.name, domain.enabled, domain.dnsErrors]), [['example.test', true, []]])
+  assert.deepEqual(state.alertPolicies.map(policy => [policy.alert_type, policy.filters.total_spend_dollars, policy.mechanisms.email]), [
+    ['billing_budget_alert', ['120'], [{ id: 'billing@example.test' }]],
+  ])
+
+  // アプリは、認可コードフローのクライアントとして、クライアント証明書と一緒に登録されます。
+  assert.equal(state.certificates.length, 2)
+  for (const name of ['app-client.key', 'app-client.pem']) assert.equal(statSync(join(files.stateDir, name)).mode & 0o777, 0o600, name)
+  const database = state.d1.find(candidate => candidate.name === 'rag-auth')
+  const db = new DatabaseSync(join(files.dir, `d1-${database.uuid}.sqlite`))
+  assert.deepEqual(db.prepare('SELECT client_id, client_auth_type FROM client_auths ORDER BY client_id').all().map(row => `${row.client_id}:${row.client_auth_type}`), [
+    'rag-admin:self_signed_tls_client_auth',
+    'rag-app:self_signed_tls_client_auth',
+    'rag-monitor:client_secret_basic',
+  ])
+  assert.deepEqual(db.prepare("SELECT value FROM client_redirect_uris WHERE client_id = 'rag-app'").all().map(row => row.value), ['https://bff.example.test/callback'])
+  db.close()
+  // 証明書を求める認可サーバーのルールは、PAR と UserInfo も通します。
+  const rules = state.rulesets.find(ruleset => ruleset.phase === 'http_request_firewall_custom').rules
+  assert.match(rules.find(rule => rule.ref === 'rag_auth_mtls_paths').expression, /"\/token" "\/revoke" "\/par" "\/userinfo"/)
+
+  // もう一度実行しても、何も作り直しません。
+  clearLog(files)
+  const again = run(files, 'setup.sh', ['--yes'])
+  assert.equal(again.status, 0, again.output)
+  assert.deepEqual(changingCommands(files), [])
+
+  // 金額を変えると、同じ通知を書き換えます。
+  writeFileSync(files.envFile, readFileSync(files.envFile, 'utf8').replace("RAG_BUDGET_ALERT_USD='120'", "RAG_BUDGET_ALERT_USD='200'"))
+  const changed = run(files, 'setup.sh', ['--yes', '--step', 'spend'])
+  assert.equal(changed.status, 0, changed.output)
+  assert.deepEqual(cfState(files).alertPolicies.map(policy => policy.filters.total_spend_dollars), [['200']])
+  assert.ok(commandsOf(files).some(command => command.startsWith('alerting policies update ')))
+})
+
+test('証明書を使う接続を用意しない構成では、アプリに証明書を使わせる設定を受け付けない', () => {
+  const files = environment({ settings: ["RAG_ZONE='example.test'", "RAG_MTLS='off'", "RAG_APP_SENDER='mtls'"] })
+  const result = run(files, 'setup.sh', ['--dry-run'])
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /RAG_APP_SENDER が mtls ですが/)
+  const unknown = run(environment({ settings: ["RAG_ZONE='example.test'", "RAG_APP_SENDER='cookie'"] }), 'setup.sh', ['--dry-run'])
+  assert.equal(unknown.status, 1)
+  assert.match(unknown.stderr, /RAG_APP_SENDER の値を使えません/)
 })

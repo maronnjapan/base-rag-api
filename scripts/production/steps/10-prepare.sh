@@ -95,8 +95,9 @@ step_settings() {
     '小文字の英字で始め、小文字の英字、数字、ハイフンだけを使って、20 文字までにしてください。Worker とリソースの名前の先頭に付きます。'
 
   if [[ -z "$(setting RAG_MTLS)" && $INTERACTIVE -eq 1 ]]; then
-    note '管理用のサーバーから、クライアント証明書を使って接続できるようにするかどうかを決めます（mTLS）。'
+    note 'サーバーから、クライアント証明書を使って接続できるようにするかどうかを決めます（mTLS）。'
     note '使うときは、auth-mtls と rag-api-mtls のホスト名、クライアント証明書、管理用のクライアントを作ります。'
+    note '利用者がログインするアプリのサーバーも、RAG_APP_SENDER を mtls にすると、クライアント証明書を使えます。'
     ask 'クライアント証明書を使う接続を用意しますか (y/n)' 'y'
     if [[ "$REPLY_TEXT" == n || "$REPLY_TEXT" == N ]]; then save_setting RAG_MTLS off; else save_setting RAG_MTLS on; fi
   fi
@@ -107,6 +108,15 @@ step_settings() {
 
   load_stack
 
+  case "$APP_SENDER" in
+    dpop) ;;
+    mtls)
+      [[ "$MTLS" == on ]] || die 'RAG_APP_SENDER が mtls ですが、クライアント証明書を使う接続を用意しない設定です（RAG_MTLS=off）。' \
+        'RAG_MTLS を on にするか、RAG_APP_SENDER を dpop にしてください。'
+      ;;
+    *) die "RAG_APP_SENDER の値を使えません: $APP_SENDER" 'dpop か mtls を書いてください。' ;;
+  esac
+
   note "ゾーン: $ZONE"
   note "名前の先頭に付ける文字: $PREFIX"
   note "認可サーバー: $ISSUER"
@@ -115,6 +125,11 @@ step_settings() {
     note "クライアント証明書を使う接続（mTLS）: 用意します（$AUTH_MTLS_HOST、$API_MTLS_HOST）"
   else
     note 'クライアント証明書を使う接続（mTLS）: 用意しません（RAG_MTLS=off）'
+  fi
+  if [[ "$APP_SENDER" == mtls ]]; then
+    note 'アプリのトークンを結び付ける相手: アプリのサーバーが持つクライアント証明書（RAG_APP_SENDER=mtls）'
+  else
+    note 'アプリのトークンを結び付ける相手: アプリが持つ DPoP の鍵（RAG_APP_SENDER=dpop）'
   fi
   note "Worker: $STATE_WORKER、$AUDIT_WORKER、$AUTH_WORKER、$API_WORKER、$MONITOR_WORKER"
 
