@@ -275,16 +275,87 @@ create_vector_files() {
   done
 }
 
-# upload_vectors <インデックスの名前> <NDJSON のファイル> <今回作ったインデックスなら 1>
+# 一覧で 1 回に取得し、1 回に削除するベクトルの数です。一覧で取得できる数の上限に合わせています。
+#   https://developers.cloudflare.com/vectorize/platform/limits/
+CLEAR_PAGE_SIZE=1000
+
+# confirm_reset <インデックスの名前>...: 登録済みの資料を削除してよいかを確かめます。やめると答えたときは 0 以外を返します。
+confirm_reset() {
+  local name
+  note 'RAG_RESET_VECTORS=1 が指定されています。次のインデックスに登録済みの資料をすべて削除してから、rag.config.ts の内容で登録し直します。'
+  for name in "$@"; do note "  $name"; done
+  if [[ $DRY_RUN -eq 1 ]]; then return 0; fi
+  note 'インデックスの資料を削除してから登録が済むまで、API はそのインデックスの資料を見つけられません。'
+  if confirm '登録済みの資料を削除して、登録し直しますか'; then return 0; fi
+  if [[ $INTERACTIVE -eq 1 ]]; then return 1; fi
+  die '端末でない実行では、確認の質問ができません。' '内容を確かめたうえで、--yes を付けて実行してください。' \
+    "  RAG_RESET_VECTORS=1 $SETUP_COMMAND --yes --step vectorize"
+}
+
+# clear_vectors <インデックスの名前>: 登録済みのベクトルをすべて削除し、なくなるまで待ちます。
+#   インデックスは残します。デプロイ済みの API Worker が、同じ名前で作り直したインデックスを使えるかどうかを、確かめられていないためです。
+clear_vectors() {
+  local index="$1" cursor='' body count total=0
+  local -a page=()
+  if [[ $DRY_RUN -eq 1 ]]; then
+    note "--dry-run なので実行しません: cf vectorize vectors bulk-delete --index-name $index --body <登録済みのすべての ID>"
+    changed "ベクトルの削除 $index"
+    return 0
+  fi
+  # 途中で止まっても、次の実行で送信をやり直せるように、削除を始める前に、前回送ったファイルの記録を消します。
+  state_set "vectorize.$index.sha256" ''
+  while true; do
+    page=(vectorize vectors list --index-name "$index" --result-count "$CLEAR_PAGE_SIZE")
+    if [[ -n "$cursor" ]]; then page+=(--cursor "$cursor"); fi
+    cf_must_read "${page[@]}"
+    json_assign "$CF_OUT" count=d.vectors.length body='({ ids: d.vectors.map(vector => vector.id) })' cursor='d.isTruncated ? d.nextCursor : ""'
+    if [[ $count -gt 0 ]]; then
+      until cf_try_change vectorize vectors bulk-delete --index-name "$index" --body "$body"; do
+        # ID の一覧は長いので、件数だけを表示します。
+        show_cf_failure vectorize vectors bulk-delete --index-name "$index" --body "<${count} 件の ID>"
+        ask_retry || exit 1
+      done
+      total=$((total + count))
+    fi
+    [[ -n "$cursor" ]] || break
+  done
+  if [[ $total -gt 0 ]]; then wait_until_cleared "$index"; fi
+  state_set "vectorize.$index.clearing" ''
+  if [[ $total -gt 0 ]]; then
+    changed "ベクトルの削除 $index（${total} 件）"
+  else
+    kept "ベクトルの削除 $index（登録済みの資料がないので、削除しません）"
+  fi
+}
+
+# wait_until_cleared <インデックスの名前>: 削除が反映されて、一覧が空になるまで待ちます。
+#   Vectorize の削除は、受け付けられたあとで反映されます。反映される前に同じ ID のベクトルを送ると、それも消えるおそれがあります。
+wait_until_cleared() {
+  local index="$1" limit="${RAG_CLEAR_WAIT_SECONDS:-600}" interval="${RAG_CLEAR_INTERVAL_SECONDS:-5}" started=$SECONDS
+  note "$index の資料の削除が反映されるのを待ちます（最長で ${limit} 秒）。"
+  while true; do
+    # カーソルを付けずに取得すると、その時点の一覧が返ります。
+    cf_must_read vectorize vectors list --index-name "$index" --result-count 1
+    if json_true "$CF_OUT" 'd?.vectors?.length === 0'; then return 0; fi
+    if [[ $((SECONDS - started)) -ge $limit ]]; then
+      die "$index の資料の削除が、${limit} 秒たっても反映されませんでした。" \
+        '時間をおいてから、下のコマンドを実行してください。残りの削除と登録が続けて行われます。' \
+        '待つ時間は、RAG_CLEAR_WAIT_SECONDS に秒数を指定すると変えられます。'
+    fi
+    sleep "$interval"
+  done
+}
+
+# upload_vectors <インデックスの名前> <NDJSON のファイル> <前回と同じファイルでも送信するなら 1>
 upload_vectors() {
-  local index="$1" file="$2" created_now="$3" digest known count=0 batch
+  local index="$1" file="$2" force="$3" digest known count=0 batch
   if [[ ! -s "$file" ]]; then
     kept "ベクトルの登録 $index（対象の資料がないので、送信しません）"
     return 0
   fi
   digest="$(openssl dgst -sha256 -r "$file" | cut -d' ' -f1)"
   known="$(state_get "vectorize.$index.sha256")"
-  if [[ "$created_now" -eq 0 && "$digest" == "$known" ]]; then
+  if [[ "$force" -eq 0 && "$digest" == "$known" ]]; then
     kept "ベクトルの登録 $index（前回と同じファイルなので、送信しません）"
     return 0
   fi
@@ -310,13 +381,25 @@ upload_vectors() {
 }
 
 step_vectorize() {
-  local existing='[]' count index name file found created_now data_ready=1
+  local existing='[]' count index name file found force data_ready=1 reset=0 clearing
+  local -a reset_names=()
   if can_lookup; then
     cf_must_read vectorize list
     existing="$(json_query "$CF_OUT" 'rows')"
   fi
 
-  if [[ "${RAG_REBUILD_VECTORS:-}" == 1 ]] || ! vector_files_exist; then
+  # 削除してよいかは、何も変えないうちに確かめます。削除するのは、ここで表示したインデックスの資料だけです。
+  if [[ "${RAG_RESET_VECTORS:-}" == 1 ]]; then
+    reset=1
+    mapfile -t reset_names < <(json_query "$STACK_JSON" "d.indexes.map(index => index.vectorize).filter(name => $existing.some(row => row.name === name)).join('\n')")
+    if [[ ${#reset_names[@]} -gt 0 ]] && ! confirm_reset "${reset_names[@]}"; then
+      reset=0
+      reset_names=()
+      skipped '登録済みの資料の削除と、登録し直し'
+    fi
+  fi
+
+  if [[ $reset -eq 1 || "${RAG_REBUILD_VECTORS:-}" == 1 ]] || ! vector_files_exist; then
     if [[ $DRY_RUN -eq 1 ]]; then
       changed '資料のデータ（収集元のファイルを分割し、Workers AI で埋め込みを計算して、data/ に書き出し）'
     elif create_vector_files; then
@@ -326,13 +409,23 @@ step_vectorize() {
     fi
     # 案内を見て rag.config.ts を書き換えると、インデックスの名前も変わることがあります。Worker の設定と食い違わないように読み直します。
     load_stack
+  else
+    note 'data/ にある資料のデータを使います。rag.config.ts の root などを変えたときは、RAG_RESET_VECTORS=1 を付けて実行すると、今の設定で登録し直せます。'
   fi
   count="$(json_query "$STACK_JSON" 'd.indexes.length')"
+
+  # 削除するインデックスを、はじめにすべて記録します。途中で止まっても、次の実行で残りをすべて続けられるようにするためです。
+  if [[ $data_ready -eq 1 && ${#reset_names[@]} -gt 0 ]]; then
+    while IFS= read -r name || [[ -n "$name" ]]; do
+      if in_list "$name" "${reset_names[@]}"; then state_set "vectorize.$name.clearing" 1; fi
+    done < <(json_query "$STACK_JSON" 'd.indexes.map(index => index.vectorize).join("\n")')
+  fi
 
   for ((index = 0; index < count; index++)); do
     json_assign "$STACK_JSON" name="d.indexes[$index].vectorize" file="d.indexes[$index].file"
     found="$(json_query "$existing" "d.find(row => row.name === $(js_string "$name"))")"
-    created_now=0
+    force=0
+    clearing="$(state_get "vectorize.$name.clearing")"
     if [[ -n "$found" ]]; then
       if ! json_true "$found" "d.config?.dimensions === $VECTOR_DIMENSIONS && d.config?.metric === 'cosine'"; then
         die "Vectorize のインデックス $name は、次元数か距離の計算方法が設定と違います。" \
@@ -341,14 +434,21 @@ step_vectorize() {
           'RAG_INDEX_GENERATION に新しい値（例: v2）を設定すると、名前の末尾にその値が付いた新しいインデックスを作ります。'
       fi
       kept "Vectorize のインデックス $name"
+      # 新しいデータを用意できたときだけ削除します。前回の実行で削除が途中で止まったインデックスも、ここで続けます。
+      if [[ $data_ready -eq 1 ]] && { [[ "$clearing" == 1 ]] || in_list "$name" "${reset_names[@]}"; }; then
+        if ! in_list "$name" "${reset_names[@]}"; then note "前回の実行で、$name の資料の削除が済んでいません。続きを行います。"; fi
+        clear_vectors "$name"
+        force=1
+      fi
     else
       # メタデータのインデックスは作りません。API は、メタデータで絞り込む検索をしないためです。
       cf_change vectorize create --name "$name" --index-config-dimensions "$VECTOR_DIMENSIONS" --index-config-metric cosine
       changed "Vectorize のインデックス $name（作成）"
-      created_now=1
+      if [[ -n "$clearing" ]]; then state_set "vectorize.$name.clearing" ''; fi
+      force=1
     fi
     if [[ -f "$file" && $data_ready -eq 1 ]]; then
-      upload_vectors "$name" "$file" "$created_now"
+      upload_vectors "$name" "$file" "$force"
     elif [[ $DRY_RUN -eq 1 ]]; then
       changed "ベクトルの登録 $name"
     else
@@ -360,9 +460,17 @@ step_vectorize() {
   # 資料のデータがなくても、ほかの構築は進められます。残っている作業として記録し、先へ進みます。
   say ''
   say 'あとで行う作業: API が検索する資料を登録する'
-  note '資料のデータを作れなかったので、Vectorize にはまだ登録していません。登録するまでは、API は質問に合う資料を見つけられません。'
+  if [[ ${#reset_names[@]} -gt 0 ]]; then
+    note '資料のデータを作れなかったので、登録済みの資料は削除していません。API は、前に登録した資料を検索します。'
+  else
+    note '資料のデータを作れなかったので、Vectorize にはまだ登録していません。登録するまでは、API は質問に合う資料を見つけられません。'
+  fi
   note '上のエラーの原因を直してから、次のコマンドを実行してください。計算の済んだ分は、計算し直しません。'
-  note "  $SETUP_COMMAND --step vectorize"
+  if [[ $reset -eq 1 ]]; then
+    note "  RAG_RESET_VECTORS=1 $SETUP_COMMAND --step vectorize"
+  else
+    note "  $SETUP_COMMAND --step vectorize"
+  fi
   MANUAL_ITEMS+=('vector-data|API が検索する資料を登録する')
 }
 

@@ -79,7 +79,7 @@ const commandsOf = files => readLog(files).map(entry => entry.argv.join(' '))
 
 /** Cloudflare の設定を変えないコマンドです。 */
 const READ_ONLY =
-  /^(--version|auth whoami|build|accounts |zones list|d1 list|d1 migrations list|d1 query|queues list|ai run|r2 buckets list|r2 buckets (locks|lifecycle) get|vectorize list|ai-gateway gateways list|turnstile widgets (list|get)|email-routing addresses list|email-sending subdomains (list|dns status)|alerting policies list|rulesets (entrypoint get|list)|workers (versions|secrets) list|ssl client-certificates get|ssl certificate-authorities hostname-associations get|billing spend-policies list)/
+  /^(--version|auth whoami|build|accounts |zones list|d1 list|d1 migrations list|d1 query|queues list|ai run|r2 buckets list|r2 buckets (locks|lifecycle) get|vectorize list|vectorize vectors list|ai-gateway gateways list|turnstile widgets (list|get)|email-routing addresses list|email-sending subdomains (list|dns status)|alerting policies list|rulesets (entrypoint get|list)|workers (versions|secrets) list|ssl client-certificates get|ssl certificate-authorities hostname-associations get|billing spend-policies list)/
 
 /** 記録の中で、設定を変えたコマンドだけを返します。d1 query は、SELECT でないものを数えます。 */
 function changingCommands(files) {
@@ -468,6 +468,130 @@ test('入力がそろっていない構築は、できる所まで進めて、�
   const runs = readLog(files).filter(entry => entry.argv[1] === 'run' && entry.argv[0] === 'ai')
   assert.deepEqual(runs.map(entry => JSON.parse(entry.argv.at(-1)).text), [['README.md\n# Sample\n\nInstall it twice.']])
   assert.deepEqual(changingCommands(files).map(command => command.split(' ').slice(0, 4).join(' ')), ['vectorize vectors upsert oss-docs'])
+})
+
+/** 前に登録した資料が 3 つのインデックスにある状態を作ります。oss-docs は、一覧が 2 回に分かれる件数にします。 */
+function registered(files, extra = {}) {
+  const config = { dimensions: 1024, metric: 'cosine' }
+  const index = (name, count) => ({ name, config, vectors: count, ids: Array.from({ length: count }, (_, number) => `old-${number}`) })
+  writeFileSync(files.cfState, JSON.stringify({ ...cfState(files), vectorize: [index('oss-docs', 1001), index('oss-source', 2), index('oss-tests', 1), index('other-docs', 1)], ...extra }))
+}
+/** 記録した cf のコマンドを、インデックスの名前までに縮めて返します。 */
+const vectorCommands = files => changingCommands(files).map(command => command.replace(/ --(body|file) .*/, ''))
+const indexCounts = files => cfState(files).vectorize.map(index => index.vectors)
+
+test('RAG_RESET_VECTORS=1 を付けると、登録済みの資料をすべて削除してから、rag.config.ts の内容で登録し直す', () => {
+  const files = environment({ state: { vectorDeletesAfter: 2 } })
+  files.env.RAG_PRODUCTION_SOURCE_DIR = sourcesOf(files)
+  files.env.RAG_CLEAR_INTERVAL_SECONDS = '0'
+  registered(files)
+  const reset = (args, env = {}) => run(files, 'setup.sh', [...args, '--step', 'vectorize'], { RAG_RESET_VECTORS: '1', ...env })
+
+  // --dry-run では、対象のインデックスを表示し、何も変えません。
+  const planned = reset(['--dry-run'])
+  assert.equal(planned.status, 0, planned.output)
+  for (const name of ['oss-docs', 'oss-source', 'oss-tests']) assert.match(planned.stdout, new RegExp(`予定: ベクトルの削除 ${name}\\n`))
+  assert.doesNotMatch(planned.stdout, /other-docs/)
+  assert.deepEqual(changingCommands(files), [])
+
+  // 端末でない実行で --yes を付けないと、確かめられないので、何も変えずに止まります。
+  const before = readFileSync(join(files.dataDir, 'docs.ndjson'), 'utf8')
+  const unconfirmed = reset([])
+  assert.equal(unconfirmed.status, 1, unconfirmed.output)
+  assert.match(unconfirmed.stderr, /--yes を付けて実行してください/)
+  assert.deepEqual(changingCommands(files), [])
+  assert.equal(readFileSync(join(files.dataDir, 'docs.ndjson'), 'utf8'), before)
+
+  const done = reset(['--yes'])
+  assert.equal(done.status, 0, done.output)
+  assert.match(done.stdout, /完了: ベクトルの削除 oss-docs（1001 件）/)
+  // インデックスごとに、削除が反映されてから送信します。対象の資料がない oss-tests は、空になります。
+  assert.deepEqual(vectorCommands(files), [
+    'vectorize vectors bulk-delete --index-name oss-docs',
+    'vectorize vectors bulk-delete --index-name oss-docs',
+    'vectorize vectors upsert oss-docs',
+    'vectorize vectors bulk-delete --index-name oss-source',
+    'vectorize vectors upsert oss-source',
+    'vectorize vectors bulk-delete --index-name oss-tests',
+  ])
+  // rag.config.ts にないインデックスの資料は、残ります。
+  assert.deepEqual(indexCounts(files), [1, 20, 0, 1])
+  assert.ok(!cfState(files).vectorize.slice(0, 3).some(index => index.ids.some(id => id.startsWith('old-'))))
+
+  // 指定を付けない実行では、削除も送信もしません。資料が同じでも、指定を付けると登録し直します。埋め込みは計算し直しません。
+  clearLog(files)
+  const plain = run(files, 'setup.sh', ['--yes', '--step', 'vectorize'])
+  assert.equal(plain.status, 0, plain.output)
+  assert.match(plain.stdout, /data\/ にある資料のデータを使います。.*RAG_RESET_VECTORS=1/)
+  assert.deepEqual(changingCommands(files), [])
+  assert.equal(reset(['--yes']).status, 0)
+  assert.deepEqual(indexCounts(files), [1, 20, 0, 1])
+  assert.ok(!readLog(files).some(entry => entry.argv[0] === 'ai'))
+})
+
+test('資料のデータを作れないときは、RAG_RESET_VECTORS=1 を付けても、登録済みの資料を削除しない', () => {
+  const files = environment({ state: { failures: ['ai run'] }, data: false })
+  files.env.RAG_PRODUCTION_SOURCE_DIR = sourcesOf(files)
+  registered(files)
+  const result = run(files, 'setup.sh', ['--yes', '--step', 'vectorize'], { RAG_RESET_VECTORS: '1' })
+  assert.equal(result.status, 3, result.output)
+  assert.match(result.stdout, /登録済みの資料は削除していません[\s\S]*RAG_RESET_VECTORS=1 .*--step vectorize/)
+  assert.deepEqual(changingCommands(files), [])
+  assert.deepEqual(indexCounts(files), [1001, 2, 1, 1])
+})
+
+test('資料の削除が途中で止まったら、次の実行で、残りの削除から登録まで続ける', () => {
+  const files = environment({ state: { failures: ['vectorize vectors bulk-delete --index-name oss-source'] } })
+  files.env.RAG_PRODUCTION_SOURCE_DIR = sourcesOf(files)
+  files.env.RAG_CLEAR_INTERVAL_SECONDS = '0'
+  registered(files)
+  const failed = run(files, 'setup.sh', ['--yes', '--step', 'vectorize'], { RAG_RESET_VECTORS: '1' })
+  assert.equal(failed.status, 1, failed.output)
+  assert.match(failed.stderr, /bulk-delete --index-name oss-source --body '<2 件の ID>'[\s\S]*--from vectorize/)
+  assert.deepEqual(indexCounts(files), [1, 2, 1, 1])
+
+  // 削除が反映されないときは、待つ時間の上限で止まり、送信しません。
+  writeFileSync(files.cfState, JSON.stringify({ ...cfState(files), failures: [], vectorDeletesAfter: 1000 }))
+  clearLog(files)
+  const slow = run(files, 'setup.sh', ['--yes', '--step', 'vectorize'], { RAG_CLEAR_WAIT_SECONDS: '0' })
+  assert.equal(slow.status, 1, slow.output)
+  assert.match(slow.stderr, /oss-source の資料の削除が、0 秒たっても反映されませんでした/)
+  assert.deepEqual(vectorCommands(files), ['vectorize vectors bulk-delete --index-name oss-source'])
+
+  // 指定を付けなくても、残りのインデックスの削除と登録を続けます。済んだ oss-docs は変えません。
+  writeFileSync(files.cfState, JSON.stringify({ ...cfState(files), vectorDeletesAfter: 0 }))
+  clearLog(files)
+  const resumed = run(files, 'setup.sh', ['--yes', '--step', 'vectorize'])
+  assert.equal(resumed.status, 0, resumed.output)
+  assert.deepEqual(vectorCommands(files), [
+    'vectorize vectors bulk-delete --index-name oss-source',
+    'vectorize vectors upsert oss-source',
+    'vectorize vectors bulk-delete --index-name oss-tests',
+  ])
+  assert.deepEqual(indexCounts(files), [1, 20, 0, 1])
+  // 続きが済むと、次の実行では何も変えません。
+  clearLog(files)
+  assert.equal(run(files, 'setup.sh', ['--yes', '--step', 'vectorize']).status, 0)
+  assert.deepEqual(vectorCommands(files), [])
+})
+
+test('端末では、登録済みの資料を削除してよいかを尋ね、n と答えると削除しない', { skip: !hasTerminal && '擬似端末を作る script コマンドがありません' }, async () => {
+  const files = environment({ settings: ["RAG_ZONE='example.test'", "RAG_MTLS='off'"] })
+  files.env.RAG_PRODUCTION_SOURCE_DIR = sourcesOf(files)
+  files.env.RAG_CLEAR_INTERVAL_SECONDS = '0'
+  registered(files)
+  const answered = answer => runInTerminal(['bash', pathOf('setup.sh'), '--step', 'vectorize'], {
+    cwd: root,
+    env: { ...files.env, RAG_RESET_VECTORS: '1' },
+    answers: [[/oss-docs[\s\S]*登録済みの資料を削除して、登録し直しますか.*: $/, answer]],
+  })
+  const declined = await answered('n')
+  assert.deepEqual(declined.unanswered, [], declined.output)
+  assert.match(declined.output, /行いませんでした: 登録済みの資料の削除/)
+  assert.ok(!vectorCommands(files).some(command => command.includes('bulk-delete')), declined.output)
+  const accepted = await answered('y')
+  assert.equal(accepted.status, 0, accepted.output)
+  assert.deepEqual(indexCounts(files), [1, 20, 0, 1])
 })
 
 test('収集元のディレクトリにファイルがなければ、指定のしかたを案内し、埋め込みを計算しない', () => {

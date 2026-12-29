@@ -45,6 +45,8 @@ const DEFAULT_STATE = {
   // ゾーンの状態を、何回調べたら active にするかです。ネームサーバーの切り替えが反映されるまでの時間の代わりです。
   zoneActivatesAfter: null,
   pushed: [],
+  // 削除したベクトルが、一覧を何回取得したあとに消えるかです。削除があとから反映される動きの代わりです。
+  vectorDeletesAfter: 0,
   // コマンドの先頭（例: "billing spend-policies create"）を書くと、そのコマンドが失敗します。
   failures: [],
 }
@@ -268,7 +270,7 @@ switch (true) {
     break
   case path === 'vectorize create': {
     if (state.vectorize.some(index => index.name === flags.name)) fail(`index ${flags.name} already exists`)
-    const index = { name: flags.name, config: { dimensions: Number(flags['index-config-dimensions']), metric: flags['index-config-metric'] }, vectors: 0 }
+    const index = { name: flags.name, config: { dimensions: Number(flags['index-config-dimensions']), metric: flags['index-config-metric'] }, vectors: 0, ids: [] }
     state.vectorize.push(index)
     save()
     out({ name: index.name, config: index.config })
@@ -277,7 +279,44 @@ switch (true) {
   case path.startsWith('vectorize vectors upsert '): {
     const index = state.vectorize.find(candidate => candidate.name === positional[3])
     if (!index) fail(`index not found: ${positional[3]}`)
-    index.vectors += readFileSync(flags.file, 'utf8').split('\n').filter(Boolean).length
+    // 同じ ID のベクトルは置き換えます。vectors は、登録されているベクトルの数です。
+    index.ids = [...new Set([...(index.ids ?? []), ...readFileSync(flags.file, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line).id)])]
+    index.vectors = index.ids.length
+    save()
+    out({ mutationId: id('mutation') })
+    break
+  }
+  case path === 'vectorize vectors list': {
+    const index = state.vectorize.find(candidate => candidate.name === flags['index-name'])
+    if (!index) fail(`index not found: ${flags['index-name']}`)
+    const size = Number(flags['result-count'] ?? 100)
+    if (!(size >= 1 && size <= 1000)) fail('count must be between 1 and 1000')
+    // カーソルを付けないと、その時点の一覧が作られます。カーソルを付けると、続きが同じ一覧から返ります。
+    if (flags.cursor === undefined) {
+      if (index.deleting?.length > 0 && index.deletesAfter > 0) {
+        index.deletesAfter -= 1
+      } else if (index.deleting?.length > 0) {
+        const deleted = new Set(index.deleting)
+        index.ids = index.ids.filter(value => !deleted.has(value))
+        index.vectors = index.ids.length
+        index.deleting = []
+      }
+      index.snapshot = index.ids ?? []
+    }
+    const start = Number(flags.cursor ?? 0), end = start + size
+    const vectors = index.snapshot.slice(start, end).map(value => ({ id: value }))
+    const isTruncated = end < index.snapshot.length
+    save()
+    out({ count: vectors.length, totalCount: index.snapshot.length, isTruncated, nextCursor: isTruncated ? String(end) : null, vectors })
+    break
+  }
+  case path === 'vectorize vectors bulk-delete': {
+    const index = state.vectorize.find(candidate => candidate.name === flags['index-name'])
+    if (!index) fail(`index not found: ${flags['index-name']}`)
+    const { ids } = bodyOf(flags)
+    if (!Array.isArray(ids) || ids.length === 0 || !ids.every(value => typeof value === 'string')) fail('ids must be a list of strings')
+    index.deleting = [...(index.deleting ?? []), ...ids]
+    index.deletesAfter = state.vectorDeletesAfter
     save()
     out({ mutationId: id('mutation') })
     break
