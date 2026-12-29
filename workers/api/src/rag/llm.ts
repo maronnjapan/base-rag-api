@@ -43,6 +43,11 @@ interface Piece {
   incomplete?: boolean
 }
 
+/** 応答が、終わりの知らせより前に切れたことを表す。 */
+class InterruptedError extends Error {
+  override readonly name = 'InterruptedError'
+}
+
 async function* workersAi(env: ApiEnv, { prompt, stream, signal }: Request): AsyncGenerator<Piece> {
   const messages = [{ role: 'system', content: SYSTEM }, { role: 'user', content: prompt }]
   const input = { messages, max_tokens: LIMITS.answerOutputTokens }
@@ -59,11 +64,15 @@ async function* workersAi(env: ApiEnv, { prompt, stream, signal }: Request): Asy
   // 応答が始まるのを待つあいだに、中断されていることもある。
   if (signal.aborted) cancel()
   signal.addEventListener('abort', cancel)
+  let finished = false
   try {
     for (;;) {
       const { done, value } = await reader.read()
+      // 終わりの知らせは `[DONE]` か finish_reason である。どちらも届かずに切れた応答は、回答の文が途中までしか届いていないかもしれない。
+      if (done && !finished) throw new InterruptedError('Workers AI')
       if (done || value.data === '[DONE]') return
-      const chunk = JSON.parse(value.data) as { choices?: { delta?: { content?: unknown } }[]; response?: unknown; usage?: Usage }
+      const chunk = JSON.parse(value.data) as { choices?: { delta?: { content?: unknown }; finish_reason?: unknown }[]; response?: unknown; finish_reason?: unknown; usage?: Usage }
+      finished ||= (chunk.choices?.[0]?.finish_reason ?? chunk.finish_reason ?? null) !== null
       const text = chunk.choices?.[0]?.delta?.content ?? chunk.response
       yield { text: typeof text === 'string' ? text : undefined, usage: chunk.usage }
     }
@@ -71,11 +80,6 @@ async function* workersAi(env: ApiEnv, { prompt, stream, signal }: Request): Asy
     // 途中でやめたときも、モデルの出力を読み続けない。
     cancel()
   }
-}
-
-/** 応答が、終わりの知らせより前に切れたことを表す。 */
-class InterruptedError extends Error {
-  override readonly name = 'InterruptedError'
 }
 
 async function* claude(env: ApiEnv, { prompt, stream, signal }: Request): AsyncGenerator<Piece> {

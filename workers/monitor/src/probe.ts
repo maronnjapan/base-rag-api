@@ -1,4 +1,4 @@
-import { INDEX_SCOPES, SCOPE_QUERY } from '../../shared/contracts.ts'
+import { RAG_SCOPES } from '../../shared/contracts.ts'
 import { createDpopProof, generateDpopKey, type DpopKey } from './dpop.ts'
 
 /**
@@ -47,8 +47,11 @@ export interface ProbeResult {
 
 type Send = (url: string, init: RequestInit) => Promise<Response>
 
-/** 試験用のクライアントに求める権限。質問する権限と、説明書を検索する権限である。 */
-const PROBE_SCOPE = `${SCOPE_QUERY} ${INDEX_SCOPES.docs}`
+/**
+ * 試験用のクライアントに求める権限。質問する権限と、すべての種類の資料を検索する権限である。
+ * 種類を 1 つに決めておくと、その種類が `rag.config.ts` にないとき、API が 403 を返して試験が失敗する。
+ */
+const PROBE_SCOPE = RAG_SCOPES.join(' ')
 
 /** 応答の本文から理由のコードとして受け取る形。これに合わない値は、記録にも通知にも入れない。 */
 const ERROR_CODE = /^[a-z0-9_]{1,40}$/

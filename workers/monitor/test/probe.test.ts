@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { RAG_SCOPES } from '../../shared/contracts.ts'
 import { base64Url } from '../src/dpop.ts'
 import { formEncode, runProbe, type ProbeConfig, type ProbeMode } from '../src/probe.ts'
 
@@ -89,7 +90,8 @@ describe('JSON の応答での試験', () => {
     expect(token.headers.get('Content-Type')).toBe('application/x-www-form-urlencoded')
     expect(Object.fromEntries(new URLSearchParams(token.init.body as string))).toEqual({
       grant_type: 'client_credentials',
-      scope: 'rag:query rag:docs',
+      // 資料の種類を増やしても、検索できる種類が足りずに 403 になることがないように、すべての権限を求める。
+      scope: RAG_SCOPES.join(' '),
       audience: 'https://rag-api.example.com',
     })
 

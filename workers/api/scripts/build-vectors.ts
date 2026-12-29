@@ -5,7 +5,7 @@
  *   node build-vectors.ts build     ファイルを分割し、Workers AI で埋め込みを計算して、`data/` に書き出す
  *
  * 本文が前回と同じ断片は、前回のベクトルをそのまま使う。途中で止まったときは、計算の済んだ分から続ける。
- * API Worker は、資料を登録する権限を持たない。登録は、このスクリプトと `cf vectorize` で、人の権限を使って行う。
+ * API Worker には資料を登録するエンドポイントがない。登録は、このスクリプトと `cf vectorize` で、人の権限を使って行う。
  *
  * 環境変数
  *   BUILD_CF_BIN、BUILD_CF_CWD   Workers AI を呼び出す cf コマンドと、実行するフォルダー

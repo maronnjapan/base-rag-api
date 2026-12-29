@@ -306,7 +306,7 @@ async function overReservation(db: D1Database, now: Date): Promise<Finding[]> {
     level: 'critical',
     target: '費用の急増',
     count: `直近 ${span(windowMs)}に、予約した金額（${usd(amountMicroUsd, 3)}）を超えた精算が ${row.count} 件`,
-    lookAt: `監査用 D1 の audit_events で、event が quota.settled、amount_microusd が ${amountMicroUsd} を超える行の model を確かめ、そのモデルの利用を制限してください。単価、呼び出しの回数、確保している金額も照らし合わせてください。`,
+    lookAt: `監査用 D1 の audit_events で、event が quota.settled、amount_microusd が ${amountMicroUsd} を超える行の operation_id を調べ、同じ operation_id の api.finished の行で model（最後に呼び出したモデル）を確かめてください。そのモデルの利用を制限し、単価、呼び出しの回数、確保している金額も照らし合わせてください。`,
     repeat: true,
   }]
 }

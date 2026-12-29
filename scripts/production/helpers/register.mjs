@@ -16,13 +16,12 @@ import { createHash, X509Certificate } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { RAG_SCOPES } from '../../../workers/shared/contracts.ts'
 
-/** アプリに渡す権限です。質問する権限と、3 種類の資料を検索する権限です。 */
-const APP_SCOPE = ['openid', 'rag:query', 'rag:docs', 'rag:source', 'rag:tests']
-/** 管理用のサーバーに渡す権限です。利用者のログインを伴わないので、openid は入れません。 */
-const ADMIN_SCOPE = ['rag:query', 'rag:docs', 'rag:source', 'rag:tests']
-/** 定期試験に渡す権限です。Monitor Worker が求める権限（workers/monitor/src/probe.ts）と同じにします。 */
-const MONITOR_SCOPE = ['rag:query', 'rag:docs']
+/** 利用者がログインするアプリに渡す権限です。質問する権限と、すべての種類の資料を検索する権限に、ログインのための openid を加えます。 */
+const APP_SCOPE = ['openid', ...RAG_SCOPES]
+/** 管理用のサーバーと定期試験（workers/monitor/src/probe.ts）に渡す権限です。利用者のログインを伴わないので、openid は入れません。 */
+const SERVER_SCOPE = [...RAG_SCOPES]
 
 const sha256 = text => createHash('sha256').update(text).digest('hex')
 
@@ -133,7 +132,7 @@ export function clientRegistrationsOf(request, readSecret) {
       tokenEndpointAuthMethods: ['self_signed_tls_client_auth'],
       // アクセストークンを、クライアント証明書に結び付けます。
       tlsClientCertificateBoundAccessTokens: true,
-      scope: ADMIN_SCOPE,
+      scope: SERVER_SCOPE,
       keys: { self_signed_tls_client_auth: { keys: [certificateJwkOf(readFileSync(request.admin.certificateFile, 'utf8'))] } },
     })
   }
@@ -147,7 +146,7 @@ export function clientRegistrationsOf(request, readSecret) {
       grantTypes: ['client_credentials'],
       tokenEndpointAuthMethods: ['client_secret_basic'],
       dpopBoundAccessTokens: true,
-      scope: MONITOR_SCOPE,
+      scope: SERVER_SCOPE,
     })
   }
   return clients

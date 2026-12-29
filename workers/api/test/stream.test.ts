@@ -84,6 +84,25 @@ describe('SSE での応答', () => {
     expect(audits[0]).toMatchObject({ event: 'api.finished', outcome: 'failed' })
   })
 
+  it('Workers AI の応答が、終わりの知らせより前に切れたら、error を送り、費用が不明と記録する', async () => {
+    const { env, ai, quota } = harness(signer)
+    ai.streamEvents = [{ choices: [{ delta: { content: '回答の' } }] }]
+    const events = await readEvents(await callWithDpop(signer, env, { body }))
+    expect(events).toMatchObject([{ event: 'delta', data: { text: '回答の' } }, { event: 'error', data: { error: 'temporarily_unavailable', operation_id: 'op_test' } }])
+    expect(quota.settled()).toBeUndefined()
+    expect(quota.unknown()).toBe('generate:upstream_error')
+  })
+
+  it.each([
+    ['choices の finish_reason', { choices: [{ delta: {}, finish_reason: 'stop' }] }],
+    ['いちばん外側の finish_reason', { response: '', finish_reason: 'length' }],
+  ])('Workers AI の応答は、[DONE] がなくても、%s が届けば、最後まで届いたものとして扱う', async (_, last) => {
+    const { env, ai } = harness(signer)
+    ai.streamEvents = [{ choices: [{ delta: { content: '回答です。' }, finish_reason: null }] }, last]
+    const events = await readEvents(await callWithDpop(signer, env, { body }))
+    expect(events).toMatchObject([{ event: 'delta' }, { event: 'result', data: { answer: '回答です。' } }])
+  })
+
   it.each([
     ['エラーのイベント', [{ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }]],
     ['終わりの知らせがない切断', []],

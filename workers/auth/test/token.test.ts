@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest'
+import { RAG_SCOPES } from '../../shared/contracts.ts'
 import { registerClient } from '../src/oidc-provider/db/index.js'
 import { API_AUDIENCE, ISSUER, applySchema, basicAuth, call, database, decodeJwt, dpopProof, newDpopKey } from './support.ts'
 
@@ -28,7 +29,8 @@ describe('公開している設定', () => {
     expect(metadata.issuer).toBe(ISSUER)
     expect(metadata.token_endpoint).toBe(TOKEN_URL)
     expect(metadata.dpop_signing_alg_values_supported).toEqual(['ES256'])
-    expect(metadata.scopes_supported).toEqual(expect.arrayContaining(['rag:query', 'rag:docs', 'rag:source', 'rag:tests']))
+    // 種類のスコープを contracts.ts に足したら、認可サーバーのコードも生成し直す（package.json の generate）。
+    expect(metadata.scopes_supported).toEqual(expect.arrayContaining([...RAG_SCOPES]))
     expect(metadata.code_challenge_methods_supported).toEqual(['S256'])
     expect(metadata.grant_types_supported).toEqual(expect.arrayContaining(['authorization_code', 'refresh_token', 'client_credentials']))
     expect(metadata.response_types_supported).toEqual(['code'])
