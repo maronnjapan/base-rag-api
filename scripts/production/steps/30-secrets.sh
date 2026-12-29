@@ -4,7 +4,7 @@
 # シークレットを用意する手順と、通知メールを送れるようにする手順です。
 # setup.sh が読み込みます。単体では実行しません。
 #
-# シークレットは 1 回だけ作り、.production/secrets.json に保管します。
+# シークレットは 1 回だけ作るか受け取り、.production/secrets.json に保管します。
 # もう一度実行したときは、保管した値をそのまま使います。値を画面とコマンドの引数に出しません。
 
 # このスクリプトが作るシークレットです。「名前:作り方」の形で書きます。
@@ -19,16 +19,6 @@ GENERATED_SECRETS=(
 
 # 値を変えると利用者に影響が出るシークレットです。手元の保管ファイルにないときは、作る前に Cloudflare を調べます。
 STABLE_SECRETS=(OIDC_SIGNING_JWKS PSEUDONYM_KEY)
-
-# Build Output が読めないとき（--dry-run）に使う、Worker ごとのシークレットの一覧です。
-# 実際にデプロイするときは、Worker の設定（cloudflare.config.ts）から読み取った一覧を使います。
-declare -A DEFAULT_WORKER_SECRETS=(
-  [state]=''
-  [audit]=''
-  [auth]='OIDC_SIGNING_JWKS DPOP_NONCE_SECRET PSEUDONYM_KEY TURNSTILE_SECRET'
-  [api]='PSEUDONYM_KEY'
-  [monitor]='PROBE_CLIENT_SECRET ALERT_WEBHOOK_URL'
-)
 
 # secret_from_env <名前>: 環境変数 RAG_SECRET_<名前> に値があれば、保管ファイルに入れます。
 #   値は標準入力で渡します。入れたときは 0 を返します。
@@ -94,6 +84,107 @@ guard_stable_secrets() {
     printf '控えがなく、置き換えてよいときは、環境変数 RAG_REGENERATE_SECRETS=1 を付けて実行してください。\n'
   } >&2
   exit 3
+}
+
+# api_key_status <名前>: REPLY_TEXT のキーで API を 1 回呼び、結果を API_KEY_STATUS に入れます。
+#   accepted は受け付けられたこと、rejected はキーが誤っていること、unknown は確かめられなかったことを表します。
+#   rejected になるのは、401 か 403 が返ったときだけです。接続できないときやほかの応答は、キーの誤りとは限らないためです。
+#   呼び出すのは使えるモデルの一覧を返す API なので、判定や回答の生成は行われません。
+API_KEY_STATUS=''
+api_key_status() {
+  local name="$1" header_file url
+  # キーをコマンドの引数に出さないように、所有者だけが読めるファイルで curl に渡します。
+  header_file="$(mktemp "$WORK_TMP/header.XXXXXX")"
+  case "$name" in
+    TYPESAFE_API_KEY)
+      url='https://api.typesafe.ai/v1/models'
+      printf 'Authorization: Bearer %s\n' "$REPLY_TEXT" >"$header_file"
+      ;;
+    ANTHROPIC_API_KEY)
+      url='https://api.anthropic.com/v1/models'
+      printf 'x-api-key: %s\nanthropic-version: 2023-06-01\n' "$REPLY_TEXT" >"$header_file"
+      ;;
+    *) die "確かめ方の分からない API キーです: $name" ;;
+  esac
+  http_call GET "$url" --header "@$header_file"
+  rm -f "$header_file"
+  HTTP_BODY=''
+  case "$HTTP_STATUS" in
+    200) API_KEY_STATUS=accepted ;;
+    401 | 403) API_KEY_STATUS=rejected ;;
+    *) API_KEY_STATUS=unknown ;;
+  esac
+}
+
+# API キーの使いみちと、取得のしかたを表示します。
+api_key_guide() {
+  case "$1" in
+    TYPESAFE_API_KEY)
+      note 'TypeSafe AI の API キーを入力します。検索先の選択と、資料で答えられるかの判定に使うモデル（Jev）を呼び出すキーです。'
+      note '開くページ: https://console.typesafe.ai/keys'
+      note '  1. TypeSafe のコンソールにログインします。アカウントがないときは、ここで作ります。'
+      note '  2. API キーのページで、キーを作ってコピーします。'
+      ;;
+    ANTHROPIC_API_KEY)
+      note "Anthropic の API キーを入力します。回答の文を生成する Claude（$CLAUDE_MODEL）を呼び出すキーです。"
+      note 'Claude を使わないときは、rag.config.ts の llm.mode を cloudflare に変えると、このキーは要らなくなります。'
+      note '開くページ: https://platform.claude.com/keys/api-keys'
+      note '  1. Claude Console にログインします。アカウントがないときは、ここで作ります。'
+      note '  2. Create key を選び、名前を付けてキーを作ります。表示されたキーをコピーします。'
+      note '  3. 次のページで、利用に使うクレジットの残高があることを確かめます。残高がないと、質問に回答できません。'
+      note '     https://platform.claude.com/spending/billing'
+      ;;
+  esac
+}
+
+# ensure_api_key <名前>: API Worker がほかの会社の API を呼ぶためのキーを用意します。
+#   環境変数、保管ファイルの順に探します。どちらにもなければ、端末では入力を求め、端末でなければ終了コード 2 で止まります。
+#   新しく受け取ったキーは、API を呼んで、受け付けられることを確かめてから保管します。
+ensure_api_key() {
+  local name="$1" variable="RAG_SECRET_$1" status guided=0
+  if [[ -z "${!variable:-}" ]] && secret_has "$name"; then
+    kept "シークレット $name"
+    return 0
+  fi
+  if [[ $DRY_RUN -eq 1 ]]; then
+    changed "シークレット $name（受け取って保管）"
+    return 0
+  fi
+
+  REPLY_TEXT="$(trim "${!variable:-}")"
+  while true; do
+    if [[ -n "$REPLY_TEXT" ]]; then
+      api_key_status "$name"
+      case "$API_KEY_STATUS" in
+        accepted) break ;;
+        unknown)
+          attention "$name が使えるかどうかを、確かめられませんでした（応答の状態コードは $HTTP_STATUS）。このまま保管します。"
+          break
+          ;;
+        *) problem "$name は受け付けられませんでした（応答の状態コードは $HTTP_STATUS）。" ;;
+      esac
+    fi
+    if [[ $INTERACTIVE -ne 1 ]]; then stop_for_api_key "$name"; fi
+    if [[ $guided -eq 0 ]]; then api_key_guide "$name"; fi
+    guided=1
+    ask_hidden "$name（入力した文字は表示されません）"
+    REPLY_TEXT="$(trim "$REPLY_TEXT")"
+  done
+  status="$(printf '%s' "$REPLY_TEXT" | node "$HELPERS_DIR/store.mjs" secret-set "$SECRETS_FILE" "$name")" || die "シークレット $name を保管できませんでした。"
+  REPLY_TEXT=''
+  if [[ "$status" == kept ]]; then kept "シークレット $name"; else changed "シークレット $name（保管）"; fi
+}
+
+# 端末でない実行で API キーがないか、受け付けられないときに、渡し方を表示して、終了コード 2 で止まります。
+stop_for_api_key() {
+  {
+    printf 'エラー: 使える API キーがありません: %s\n' "$1"
+    api_key_guide "$1"
+    printf '  キーは production.env に書かず、環境変数で渡してください。次のように入力すると、シェルの履歴にも残りません。\n'
+    printf '    read -rs RAG_SECRET_%s && export RAG_SECRET_%s\n' "$1" "$1"
+    printf '    %s --from secrets\n' "$SETUP_COMMAND"
+  } >&2
+  exit 2
 }
 
 # 通知を送る Webhook の URL を用意します。使わないときは、disabled という文字列を入れます。
@@ -167,6 +258,10 @@ step_secrets() {
       "先に、次のコマンドで Turnstile ウィジェットを用意してください: $SETUP_COMMAND --step turnstile" \
       'ウィジェットがすでにあるときは、ダッシュボードで確かめたシークレットを環境変数 RAG_SECRET_TURNSTILE_SECRET に入れて、もう一度実行してください。'
   fi
+
+  # API Worker が、判定と回答の生成のために呼び出す API のキーです。Anthropic のキーは、Claude を使う設定のときだけ用意します。
+  ensure_api_key TYPESAFE_API_KEY
+  if [[ -n "$CLAUDE_MODEL" ]]; then ensure_api_key ANTHROPIC_API_KEY; fi
 
   ensure_webhook_secret
 

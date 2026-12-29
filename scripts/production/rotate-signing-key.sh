@@ -38,8 +38,8 @@ usage() {
   --help      この説明を表示します
 
 add、promote、retire は、鍵を書き換えたあとに、次の 2 つを続けて実行します。
-  bash scripts/production/setup.sh --step secrets   公開鍵を production.env に書きます
-  bash scripts/production/setup.sh --step deploy    Auth Worker と API Worker をデプロイし直します
+  ./setup.sh --step secrets   公開鍵を production.env に書きます
+  ./setup.sh --step deploy    Auth Worker と API Worker をデプロイし直します
 デプロイが失敗したときは、原因を直してから、同じ段階をもう一度実行してください。鍵は作り直されません。
 
 手順の説明は docs/本番構成/03_運用の操作.md にあります。
@@ -172,8 +172,8 @@ deploy_failed() {
 }
 
 say '公開鍵を production.env に書き、Auth Worker と API Worker をデプロイし直します。'
-bash "$SCRIPT_DIR/setup.sh" --step secrets || deploy_failed
-bash "$SCRIPT_DIR/setup.sh" --step deploy || deploy_failed
+bash "$REPO_ROOT/setup.sh" --step secrets || deploy_failed
+bash "$REPO_ROOT/setup.sh" --step deploy || deploy_failed
 rotation deployed >/dev/null
 
 say ''

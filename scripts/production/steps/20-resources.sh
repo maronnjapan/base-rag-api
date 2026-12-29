@@ -219,9 +219,10 @@ vector_files_exist() {
   return 0
 }
 
-# 資料のデータを作る補助のスクリプトを実行します。data/ への書き出しと、前回の結果の再利用は、このスクリプトが行います。
+# 資料のデータを作るスクリプト（workers/api/scripts/build-vectors.ts）を実行します。
+#   data/ への書き出しと、前回の結果の再利用は、このスクリプトが行います。
 build_vectors() {
-  BUILD_CF_BIN="$CF_BIN" BUILD_CF_CWD="$REPO_ROOT" node --disable-warning=ExperimentalWarning "$HELPERS_DIR/build-vectors.mjs" "$1" "$REPO_ROOT"
+  BUILD_CF_BIN="$CF_BIN" BUILD_CF_CWD="$REPO_ROOT" run_ts "$WORKERS_DIR/api/scripts/build-vectors.ts" "$1"
 }
 
 # 利用者が rag.config.ts の root で指定した収集元のディレクトリに、ファイルがあることを確かめます。
@@ -293,7 +294,7 @@ upload_vectors() {
     return 0
   fi
   local -a batches=()
-  mapfile -t batches < <(node "$HELPERS_DIR/ndjson-batches.mjs" "$file" "$WORK_TMP/vectors-$index" "$VECTOR_BATCH_LINES")
+  mapfile -t batches < <(run_ts "$WORKERS_DIR/api/scripts/ndjson-batches.ts" "$file" "$WORK_TMP/vectors-$index" "$VECTOR_BATCH_LINES")
   [[ ${#batches[@]} -gt 0 ]] || die "登録するベクトルがありません: $file"
   for batch in "${batches[@]}"; do
     cf_change vectorize vectors upsert "$index" --file "$batch"
@@ -314,7 +315,6 @@ step_vectorize() {
     cf_must_read vectorize list
     existing="$(json_query "$CF_OUT" 'rows')"
   fi
-  count="$(json_query "$STACK_JSON" 'd.indexes.length')"
 
   if [[ "${RAG_REBUILD_VECTORS:-}" == 1 ]] || ! vector_files_exist; then
     if [[ $DRY_RUN -eq 1 ]]; then
@@ -324,7 +324,10 @@ step_vectorize() {
     else
       data_ready=0
     fi
+    # 案内を見て rag.config.ts を書き換えると、インデックスの名前も変わることがあります。Worker の設定と食い違わないように読み直します。
+    load_stack
   fi
+  count="$(json_query "$STACK_JSON" 'd.indexes.length')"
 
   for ((index = 0; index < count; index++)); do
     json_assign "$STACK_JSON" name="d.indexes[$index].vectorize" file="d.indexes[$index].file"
@@ -390,7 +393,7 @@ step_ai_gateway() {
     changed "AI Gateway $AI_GATEWAY（認証を有効、キャッシュとログの保存を無効に変更）"
   fi
 
-  note 'API Worker は、Workers AI を、この AI Gateway を通して呼び出します。'
+  note 'API Worker は、Workers AI を、この AI Gateway を通して呼び出します。TypeSafe AI と Anthropic の API は、直接呼び出します。'
   note '利用者ごとの利用額の上限（Policies）は、このスクリプトでは設定しません。使うときは、次のページで設定してください。'
   note '  https://dash.cloudflare.com/?to=/:account/ai/ai-gateway'
 }

@@ -33,6 +33,8 @@ usage() {
 
 stop と resume のオプション
   --scope <対象>        intake（質問の受付）か、model:<モデルの名前>（そのモデルの呼び出し）
+                        モデルの名前は、検索先の選択と判定が jev-latest です。
+                        回答の生成は、rag.config.ts の llm に書いた名前です
   --reason <理由>       止める理由。stop では必ず指定します。監査記録に残ります
   --ledgers <台帳>      all（既定）か、A,B のようにコンマで区切った台帳の名前
 
@@ -53,6 +55,8 @@ resend-audit のオプション
 例
   受付を止める:
     bash scripts/production/control.sh stop --scope intake --reason '費用の急増を調べるため'
+  Claude の呼び出しを止める:
+    bash scripts/production/control.sh stop --scope model:claude-sonnet-4-6 --reason 'Claude の障害'
   台帳 A と B だけ、モデルの呼び出しを止める:
     bash scripts/production/control.sh stop --scope 'model:@cf/openai/gpt-oss-20b' --ledgers A,B --reason 'モデルの障害'
   受付を再開する:
@@ -181,7 +185,7 @@ const messages = {
   "resend-audit": () => ({ command: "resend_audit", ledgers, operator: env.CTL_OPERATOR }),
 }
 process.stdout.write(JSON.stringify(messages[env.CTL_COMMAND]()))' |
-    node --disable-warning=ExperimentalWarning "$HELPERS_DIR/control-message.mjs" "$REPO_ROOT"
+    run_ts "$HELPERS_DIR/control-message.mjs" "$REPO_ROOT"
 )" || exit 2
 
 say '送る指示'

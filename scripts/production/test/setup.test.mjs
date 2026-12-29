@@ -1,4 +1,4 @@
-// 構築スクリプト（setup.sh、control.sh、rotate-signing-key.sh）を、最初から最後まで実行するテストです。
+// リポジトリの直下の setup.sh と、scripts/production/ の control.sh、rotate-signing-key.sh を、最初から最後まで実行するテストです。
 //
 // Cloudflare には接続しません。cf の代わりに fake-cf.mjs、curl の代わりに fake-curl.mjs を使います。
 // 設定ファイル、シークレットの保管ファイル、作業の記録は、テストごとの一時フォルダーに作ります。
@@ -11,14 +11,19 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { hasTerminal, runInTerminal } from '../../../app/test/terminal.ts'
+import { hasTerminal, runInTerminal } from './terminal.mjs'
 
 const scripts = fileURLToPath(new URL('../', import.meta.url))
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const testDir = fileURLToPath(new URL('./', import.meta.url))
 const realCf = join(root, 'workers/auth/node_modules/.bin/cf')
 
+/** スクリプトの場所です。構築のスクリプトはリポジトリの直下に、運用のスクリプトは scripts/production/ にあります。 */
+const pathOf = script => join(script === 'setup.sh' ? root : scripts, script)
+
 const PASSWORD = 'correct horse battery staple'
+/** API Worker が呼び出す、ほかの会社の API のキーです。 */
+const API_KEYS = { RAG_SECRET_TYPESAFE_API_KEY: 'typesafe-test-key', RAG_SECRET_ANTHROPIC_API_KEY: 'anthropic-test-key' }
 const ZONE = { id: 'zone-1', name: 'example.test', status: 'active', plan: { name: 'Free Website' }, name_servers: ['ada.ns.example', 'bob.ns.example'], account: { id: 'account-1' } }
 
 /** テストごとの環境を作ります。state は偽の cf の最初の状態、settings は production.env に書く行です。 */
@@ -63,7 +68,7 @@ function environment({ state = {}, settings = ["RAG_ZONE='example.test'"], data 
 
 /** スクリプトを、端末でない状態で実行します。 */
 function run(files, script, args, extraEnv = {}) {
-  const result = spawnSync('bash', [join(scripts, script), ...args], { env: { ...files.env, ...extraEnv }, encoding: 'utf8', input: '', maxBuffer: 64 * 1024 * 1024 })
+  const result = spawnSync('bash', [pathOf(script), ...args], { env: { ...files.env, ...extraEnv }, encoding: 'utf8', input: '', maxBuffer: 64 * 1024 * 1024 })
   return { status: result.status, stdout: result.stdout, stderr: result.stderr, output: `${result.stdout}\n${result.stderr}` }
 }
 
@@ -170,7 +175,7 @@ test('構築、やり直し、鍵の入れ替え、運用の指示', async t => 
   const texts = {}
 
   await t.test('1 回の実行で、リソース、登録、ルール、Worker、証明書がそろう', () => {
-    const result = run(files, 'setup.sh', ['--yes'], { RAG_FIRST_USER_PASSWORD: PASSWORD })
+    const result = run(files, 'setup.sh', ['--yes'], { RAG_FIRST_USER_PASSWORD: PASSWORD, ...API_KEYS })
     assert.equal(result.status, 0, result.output)
     assert.match(result.stdout, /構築は済みました。残っている作業はありません。/)
     assert.match(result.stdout, /回答: インストールして使います。/)
@@ -198,7 +203,7 @@ test('構築、やり直し、鍵の入れ替え、運用の指示', async t => 
     assert.equal(rateLimit.rules[0].ratelimit.requests_per_period, 50)
 
     assert.deepEqual(state.workers['rag-auth'].secrets, ['DPOP_NONCE_SECRET', 'OIDC_SIGNING_JWKS', 'PSEUDONYM_KEY', 'TURNSTILE_SECRET'])
-    assert.deepEqual(state.workers['rag-api'].secrets, ['PSEUDONYM_KEY'])
+    assert.deepEqual(state.workers['rag-api'].secrets, ['ANTHROPIC_API_KEY', 'PSEUDONYM_KEY', 'TYPESAFE_API_KEY'])
     assert.deepEqual(state.workers['rag-monitor'].secrets, ['ALERT_WEBHOOK_URL', 'PROBE_CLIENT_SECRET'])
     assert.deepEqual(state.workers['rag-state'].secrets, [])
     assert.ok(Object.values(state.workers).every(worker => worker.versions.length === 1))
@@ -240,10 +245,11 @@ test('構築、やり直し、鍵の入れ替え、運用の指示', async t => 
     db.close()
   })
 
-  await t.test('シークレットは、画面、cf の引数、設定ファイル、作業の記録に出ない', () => {
+  await t.test('シークレットは、画面、cf と curl の引数、設定ファイル、作業の記録に出ない', () => {
     assertNoSecrets(files, {
       画面: texts.firstRun,
       'cf の引数': readFileSync(files.cfLog, 'utf8'),
+      'curl の引数': readFileSync(files.env.FAKE_CURL_LOG, 'utf8'),
       'production.env': readFileSync(files.envFile, 'utf8'),
       作業の記録: readFileSync(join(files.stateDir, 'state.json'), 'utf8'),
       '偽の cf の状態': readFileSync(files.cfState, 'utf8').replace(/"secret": "[^"]*"/g, ''),
@@ -419,7 +425,7 @@ test('入力がそろっていない構築は、できる所まで進めて、�
     data: false,
   })
   files.env.RAG_PRODUCTION_SOURCE_DIR = sourcesOf(files)
-  const result = run(files, 'setup.sh', ['--yes'])
+  const result = run(files, 'setup.sh', ['--yes'], API_KEYS)
   assert.equal(result.status, 3, result.output)
   // 資料のデータ、利用者のパスワード、利用額の通知が残ります。
   for (const id of ['vector-data', 'first-user', 'spend-alert', 'budget-alert']) assert.match(result.stdout, new RegExp(`（${id}）`))
@@ -471,6 +477,38 @@ test('収集元のディレクトリにファイルがなければ、指定の�
   assert.deepEqual(cfState(files).vectorize.map(index => index.vectors), [1, 20, 0])
 })
 
+test('API キーは、受け付けられたものだけを保管する。端末でない実行で渡さないと、渡し方を案内して終了コード 2 で止まる', () => {
+  const files = environment()
+  // secrets の手順は、Turnstile のシークレットも必要とします。
+  const step = (args, keys) => run(files, 'setup.sh', args, { RAG_SECRET_TURNSTILE_SECRET: 'turnstile-test-secret', ...keys })
+  const stored = name => JSON.parse(readFileSync(join(files.stateDir, 'secrets.json'), 'utf8'))[name]
+
+  const missing = step(['--yes', '--step', 'secrets'], {})
+  assert.equal(missing.status, 2, missing.output)
+  assert.match(missing.stderr, /使える API キーがありません: TYPESAFE_API_KEY[\s\S]*console\.typesafe\.ai\/keys[\s\S]*read -rs RAG_SECRET_TYPESAFE_API_KEY[\s\S]*--from secrets/)
+
+  const rejected = step(['--yes', '--step', 'secrets'], { ...API_KEYS, RAG_SECRET_ANTHROPIC_API_KEY: 'rejected-anthropic-key' })
+  assert.equal(rejected.status, 2, rejected.output)
+  assert.match(rejected.stderr, /ANTHROPIC_API_KEY は受け付けられませんでした（応答の状態コードは 401）[\s\S]*platform\.claude\.com\/keys\/api-keys/)
+  assert.equal(stored('TYPESAFE_API_KEY'), API_KEYS.RAG_SECRET_TYPESAFE_API_KEY)
+  assert.equal(stored('ANTHROPIC_API_KEY'), undefined)
+  assert.ok(!rejected.output.includes('rejected-anthropic-key'))
+
+  // --dry-run では、API を呼ばず、キーも尋ねません。
+  writeFileSync(files.env.FAKE_CURL_LOG, '')
+  const planned = step(['--dry-run', '--step', 'secrets'], {})
+  assert.equal(planned.status, 0, planned.output)
+  assert.match(planned.stdout, /予定: シークレット ANTHROPIC_API_KEY/)
+  assert.equal(readFileSync(files.env.FAKE_CURL_LOG, 'utf8'), '')
+
+  // API に接続できないときは、確かめられなかったことを知らせて保管します。
+  const offline = step(['--yes', '--step', 'secrets'], { ...API_KEYS, FAKE_CURL_MODE: 'down' })
+  assert.equal(offline.status, 0, offline.output)
+  assert.match(offline.stdout, /ANTHROPIC_API_KEY が使えるかどうかを、確かめられませんでした/)
+  assert.equal(stored('ANTHROPIC_API_KEY'), API_KEYS.RAG_SECRET_ANTHROPIC_API_KEY)
+  assertNoSecrets(files, { 画面: [missing, rejected, planned, offline].map(result => result.output).join('\n'), 'curl の引数': readFileSync(files.env.FAKE_CURL_LOG, 'utf8') })
+})
+
 test('R2 が有効でないと、申し込みのしかたを案内して止まる', () => {
   const files = environment({ state: { r2Enabled: false } })
   const result = run(files, 'setup.sh', ['--yes', '--step', 'r2'])
@@ -505,7 +543,7 @@ test('端末では、設定がない状態から 1 回の実行で、質問に�
   files.env.RAG_PRODUCTION_SOURCE_DIR = join(files.dir, 'sources')
   files.env.RAG_POLL_SECONDS = '1'
   const edit = change => writeFileSync(files.cfState, JSON.stringify({ ...cfState(files), ...change }))
-  const { status, output, unanswered } = await runInTerminal(['bash', join(scripts, 'setup.sh')], {
+  const { status, output, unanswered } = await runInTerminal(['bash', pathOf('setup.sh')], {
     cwd: root,
     env: files.env,
     answers: [
@@ -522,6 +560,10 @@ test('端末では、設定がない状態から 1 回の実行で、質問に�
       [/R2 を使えるようにする[\s\S]*あとで行うときは s と入力して Enter）: $/, () => edit({ r2Enabled: true })],
       // 収集元のディレクトリは、利用者が rag.config.ts で指定します。
       [/収集元のディレクトリにファイルがありません[\s\S]*保存したら Enter キーを押してください.*: $/, () => { sourcesOf(files); return '' }],
+      // 受け付けられない API キーは保管せず、もう一度尋ねます。
+      [/console\.typesafe\.ai\/keys[\s\S]*TYPESAFE_API_KEY.*: $/, 'rejected-typesafe-key'],
+      [/TYPESAFE_API_KEY は受け付けられませんでした[\s\S]*TYPESAFE_API_KEY（.*: $/, API_KEYS.RAG_SECRET_TYPESAFE_API_KEY],
+      [/platform\.claude\.com\/keys\/api-keys[\s\S]*ANTHROPIC_API_KEY（.*: $/, ` ${API_KEYS.RAG_SECRET_ANTHROPIC_API_KEY} `],
       [/Webhook の URL.*: $/, 'https://hooks.example.test/secret-path'],
       [/通知を受け取るメールアドレス.*: $/, 'oncall@example.org'],
       [/送信元のアドレス.*: $/, ''],
@@ -545,8 +587,10 @@ test('端末では、設定がない状態から 1 回の実行で、質問に�
   assert.equal(state.alertPolicies[0].mechanisms.email[0].id, 'oncall@example.org')
   const saved = readFileSync(files.envFile, 'utf8')
   for (const line of ["RAG_ZONE='example.test'", "RAG_MTLS='on'", "CLOUDFLARE_ACCOUNT_ID='account-1'", "RAG_CORS_ORIGINS='https://app.example.test'", "RAG_FIRST_USER_ID='admin'", "RAG_ALERT_EMAIL_FROM='rag-monitor@example.test'"]) assert.ok(saved.includes(line), line)
-  assertNoSecrets(files, { 画面: output, 'cf の引数': readFileSync(files.cfLog, 'utf8'), 'production.env': saved })
-  assert.ok(!output.includes('bad-token') && !saved.includes('bad-token'))
+  assertNoSecrets(files, { 画面: output, 'cf の引数': readFileSync(files.cfLog, 'utf8'), 'curl の引数': readFileSync(files.env.FAKE_CURL_LOG, 'utf8'), 'production.env': saved })
+  for (const value of ['bad-token', 'rejected-typesafe-key']) assert.ok(!output.includes(value) && !saved.includes(value), value)
+  const secrets = JSON.parse(readFileSync(join(files.stateDir, 'secrets.json'), 'utf8'))
+  assert.deepEqual([secrets.TYPESAFE_API_KEY, secrets.ANTHROPIC_API_KEY], Object.values(API_KEYS))
 
   // もう一度実行しても、何も変わりません。
   clearLog(files)
@@ -560,7 +604,7 @@ test('端末では、済んだことをスクリプトから確かめられな�
     settings: ["RAG_ZONE='example.test'", "RAG_MTLS='on'", "RAG_SPEND_ALERT_EMAIL='billing@example.test'"],
     state: { failures: ['alerting policies create'] },
   })
-  const { status, output, unanswered } = await runInTerminal(['bash', join(scripts, 'setup.sh'), '--step', 'spend'], {
+  const { status, output, unanswered } = await runInTerminal(['bash', pathOf('setup.sh'), '--step', 'spend'], {
     cwd: root,
     env: files.env,
     answers: [

@@ -1,9 +1,9 @@
-import { classify } from './app/scripts/classify.ts'
-import { defineConfig } from './app/scripts/config.ts'
+import { classify } from './workers/api/scripts/classify.ts'
+import { defineConfig } from './workers/api/scripts/config.ts'
 
 // プロジェクトごとに変える設定はこのファイルにまとめる。各項目の説明は README を参照。
 export default defineConfig({
-  // Worker は oss-rag、Vectorize Index は oss-docs・oss-source・oss-tests になる。
+  // Vectorize Index は oss-docs・oss-source・oss-tests になる。
   name: 'oss',
 
   // 収集元のディレクトリ。登録する資料を置いたディレクトリを指定する。

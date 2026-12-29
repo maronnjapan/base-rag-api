@@ -111,7 +111,7 @@ deploy_worker() {
     return 0
   fi
 
-  local -a arguments=(deploy --prebuilt --message 'scripts/production/setup.sh')
+  local -a arguments=(deploy --prebuilt --message 'setup.sh')
   if [[ ${#secret_names[@]} -gt 0 ]]; then
     # シークレットは、所有者だけが読める一時ファイルに書いて渡します。デプロイが終わったら、すぐに消します。
     secrets_file="$(secret_temp_file "deploy-$worker")"

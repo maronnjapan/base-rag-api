@@ -60,8 +60,8 @@ export type LedgerName = (typeof LEDGERS)[number]
 export const MICRO_USD = 1_000_000
 
 export const QUOTA = {
-  /** 質問 1 件で予約する金額。 */
-  reservationMicroUsd: 25_000,
+  /** 質問 1 件で予約する金額。上限いっぱいまで使ったときの金額（API Worker の `prices.ts` の `maximumCost()`）が収まる値にする。 */
+  reservationMicroUsd: 150_000,
   /** 台帳 1 つの、1 か月（UTC）の予算。 */
   ledgerMonthlyMicroUsd: 75 * MICRO_USD,
   /** 台帳 1 つが、1 日（UTC）に受け付ける件数。 */
@@ -87,7 +87,7 @@ export const QUOTA = {
 export type OperationState = 'reserved' | 'running' | 'cancelled' | 'unknown' | 'settled'
 
 /** 費用が発生する呼び出しの段階。呼び出す前に、台帳に記録する。 */
-export type Stage = 'embed' | 'search' | 'rerank' | 'assess' | 'generate'
+export type Stage = 'route' | 'embed' | 'search' | 'rerank' | 'assess' | 'generate'
 
 export type LimitName = 'ledger_monthly_budget' | 'ledger_daily_count' | 'ledger_concurrency' | 'actor_daily_count' | 'actor_concurrency'
 

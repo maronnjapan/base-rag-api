@@ -225,10 +225,11 @@ describe('checkpoint', () => {
     const a = await ledgers.open()
     const operationId = await a.run()
 
-    expect(await a.stub.checkpoint(operationId, 'embed', '@cf/baai/bge-m3')).toEqual({ proceed: true, reason: null })
-    expect(await a.stub.checkpoint(operationId, 'search', null)).toEqual({ proceed: true, reason: null })
-    expect(await a.stub.checkpoint(operationId, 'generate', '@cf/openai/gpt-oss-20b')).toEqual({ proceed: true, reason: null })
-    expect(await a.rows('SELECT stage, attempts FROM operations WHERE operation_id = ?', operationId)).toEqual([{ stage: 'generate', attempts: 3 }])
+    const calls: [Stage, string | null][] = [
+      ['route', 'jev-latest'], ['embed', '@cf/baai/bge-m3'], ['search', null], ['rerank', '@cf/baai/bge-reranker-base'], ['assess', 'jev-latest'], ['generate', '@cf/openai/gpt-oss-20b'],
+    ]
+    for (const [stage, model] of calls) expect(await a.stub.checkpoint(operationId, stage, model)).toEqual({ proceed: true, reason: null })
+    expect(await a.rows('SELECT stage, attempts FROM operations WHERE operation_id = ?', operationId)).toEqual([{ stage: 'generate', attempts: calls.length }])
     expect(await a.stub.settle({ operationId, amountMicroUsd: 16_000, outcome: 'completed' })).toMatchObject({ stage: 'generate' })
 
     // 呼び出しのたびの記録は、監査記録にしない。

@@ -2,37 +2,74 @@
 //
 // Worker の設定（cloudflare.config.ts）が読むモジュールと同じものを読みます。
 // そのため、このスクリプトが作るリソースの名前と、Worker が使う名前は食い違いません。
+// 依存パッケージを入れる前にも実行されるので、npm のパッケージを使うモジュールは読み込みません。
 //
-// 使い方: node stack-info.mjs <リポジトリの直下>
+// 使い方: node stack-info.mjs
 // 環境変数 RAG_* は、cloudflare.config.ts と同じように読まれます。
-import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+// rag.config.ts の設定では API が動かないと分かったときは、直し方を表示して、終了コード 1 で終わります。
+import { maximumCost, hasPrice } from '../../../workers/api/src/prices.ts'
+import { CONFIG, providersOf } from '../../../workers/api/src/rag/config.ts'
+import { INDEX_SCOPES, QUOTA, SCOPE_QUERY } from '../../../workers/shared/contracts.ts'
+import { stackOf } from '../../../workers/shared/stack.ts'
 
-const root = process.argv[2]
-if (!root) {
-  console.error('使い方: node stack-info.mjs <リポジトリの直下>')
+function stop(...lines) {
+  for (const line of lines) console.error(line)
   process.exit(1)
 }
 
-const load = path => import(pathToFileURL(join(root, path)).href)
-const [{ stackOf }, { resolveConfig }, { default: ragConfig }, { CONFIG }] = await Promise.all([
-  load('workers/shared/stack.ts'),
-  load('app/scripts/config.ts'),
-  load('rag.config.ts'),
-  load('app/src/config.ts'),
-])
+/** rag.config.ts を読みます。書き間違いがあるときは、場所が分かるようにエラーの先頭を表示します。 */
+async function loadRagConfig() {
+  try {
+    const { loadConfig } = await import('../../../workers/api/scripts/load-config.ts')
+    return loadConfig()
+  } catch (error) {
+    return stop('rag.config.ts を読めませんでした。', ...String(error?.stack ?? error).split('\n').slice(0, 8))
+  }
+}
+
+/** 回答の生成に使うことのあるモデルを、提供元ごとに返します。 */
+function answerModelsOf({ mode, ...models }) {
+  let providers
+  try {
+    providers = providersOf(mode)
+  } catch {
+    return stop(`rag.config.ts の llm.mode の値を使えません: ${mode}`, 'auto、cloudflare、claude のどれかを書いてください。')
+  }
+  const used = Object.fromEntries(providers.map(provider => [provider, models[provider]]))
+  for (const [provider, model] of Object.entries(used)) {
+    if (hasPrice(model)) continue
+    stop(
+      `rag.config.ts の llm.${provider} に書いたモデルの単価が分かりません: ${model}`,
+      'API は、単価の分からないモデルを使う設定では質問を受け付けません。workers/api/src/prices.ts の MODEL_PRICES に、単価を足してください。',
+    )
+  }
+  return used
+}
+
+/** 資料の種類ごとに、検索を許可するスコープがあることを確かめます。ないと、登録した資料を誰も検索できません。 */
+function assertSearchable(indexes) {
+  if (indexes.length === 0) stop('rag.config.ts の indexes に、資料の種類がありません。')
+  const missing = indexes.map(index => index.name).filter(name => !Object.hasOwn(INDEX_SCOPES, name))
+  if (missing.length === 0) return
+  stop(
+    `rag.config.ts の indexes にある種類に、検索を許可するスコープがありません: ${missing.join('、')}`,
+    `使える種類: ${Object.keys(INDEX_SCOPES).join('、')}`,
+    '種類を足す手順は、README.md の「設定ファイル rag.config.ts の項目」にあります。',
+  )
+}
+
+const config = await loadRagConfig()
+assertSearchable(config.indexes)
+const answerModels = answerModelsOf(config.llm)
+const maximum = maximumCost(Object.values(answerModels), config.indexes)
+if (maximum > QUOTA.reservationMicroUsd) {
+  stop(
+    `rag.config.ts の設定では、質問 1 件にかかる最大の金額（${maximum} マイクロ USD）が、台帳が予約する金額（${QUOTA.reservationMicroUsd} マイクロ USD）を超えます。`,
+    'API は、この設定では質問を受け付けません。llm のモデルを変えるか、workers/shared/contracts.ts の reservationMicroUsd を上げてください。',
+  )
+}
 
 const stack = stackOf(process.env)
-// 登録する NDJSON は、資料を読み込むコマンド（pnpm run index）が data/ に書き出します。
-// テストのために、場所を環境変数 RAG_PRODUCTION_DATA_DIR で変えられます。
-const dataDir = process.env.RAG_PRODUCTION_DATA_DIR || join(root, 'data')
-const indexes = resolveConfig(ragConfig, root).indexes.map(index => ({
-  name: index.name,
-  // API Worker の設定と同じ決め方です。世代を指定したときは、名前の末尾に世代が付きます。
-  vectorize: stack.indexGeneration ? `${index.vectorize}-${stack.indexGeneration}` : index.vectorize,
-  file: join(dataDir, `${index.name}.ndjson`),
-}))
-
 console.log(JSON.stringify({
   prefix: stack.prefix,
   zone: stack.zone ?? '',
@@ -50,6 +87,15 @@ console.log(JSON.stringify({
   corsOrigins: stack.corsOrigins,
   // Monitor Worker の設定（workers/monitor/cloudflare.config.ts）と同じ決め方です。
   monitorClientId: process.env.RAG_MONITOR_CLIENT_ID || `${stack.prefix}-monitor`,
-  indexes,
+  indexes: config.indexes.map(index => ({
+    name: index.name,
+    // API Worker の設定（workers/api/cloudflare.config.ts）と同じ決め方です。世代を指定したときは、名前の末尾に世代が付きます。
+    vectorize: stack.indexGeneration ? `${index.vectorize}-${stack.indexGeneration}` : index.vectorize,
+    file: index.file,
+  })),
   dimensions: CONFIG.dimensions,
+  // 質問をする権限と、登録したすべての種類を検索する権限です。構築の最後に、質問を 1 件送って確かめるときに求めます。
+  queryScope: [SCOPE_QUERY, ...config.indexes.map(index => INDEX_SCOPES[index.name])].join(' '),
+  // 回答の生成に使うことのある Claude のモデルです。空のときは Claude を使わないので、Anthropic の API キーは要りません。
+  claudeModel: answerModels.claude ?? '',
 }))

@@ -49,7 +49,7 @@ cents_text() {
 }
 
 # アカウント全体の利用額の通知（Budget alert）を送る金額（USD）の既定値です。RAG_BUDGET_ALERT_USD で変えられます。
-# 台帳 4 つの予算の合計（1 か月 300 USD）より小さい金額にして、予算を使い切る前に気付けるようにしています。
+# 台帳 4 つの予算の合計は、1 か月 300 USD です。予算を使い切る前に気付けるように、それより小さい金額にしています。
 DEFAULT_BUDGET_ALERT_USD=100
 
 # ensure_budget_alert <金額（USD）> <通知先>: Budget alert を作ります。できなければ 0 以外を返します。
@@ -96,6 +96,11 @@ step_spend() {
 
   note 'Workers と Durable Objects の利用額が決めた金額に近づいたときと、アカウント全体の利用額が決めた金額を超えたときに、Cloudflare からメールを受け取れるようにします。'
   note '利用を自動で止める上限（usage_block）は設定しません。上限に達すると、Worker の実行がすべて拒否され、サービスが止まるためです。'
+  local others='TypeSafe AI'
+  if [[ -n "$CLAUDE_MODEL" ]]; then others='TypeSafe AI と Anthropic'; fi
+  note "通知の対象は、Cloudflare の請求だけです。$others の料金は入りません。"
+  note "質問にかかる費用は、$others の分も合わせて、Worker の中の台帳が 1 か月 300 USD（台帳 4 つの合計）までに抑えます。"
+  if [[ -n "$CLAUDE_MODEL" ]]; then note 'Anthropic の側でも利用額の上限を決めるときは、次のページで設定してください: https://platform.claude.com/spending/spend-limits'; fi
 
   if [[ -z "$email" && $INTERACTIVE -eq 1 && $DRY_RUN -eq 0 ]]; then
     while true; do
@@ -142,7 +147,7 @@ step_spend() {
   if [[ -n "$CF_ERR" ]]; then indent_text "$CF_ERR" >&2; fi
   manual_step budget-alert later '?budget_alert_exists' 'アカウント全体の利用額の通知（Budget alert）を作る' \
     'Workers AI、Vectorize、D1、Queues、R2 を含む、アカウント全体の従量課金の合計が決めた金額を超えたときに、メールを受け取れるようにします。
-Workers AI の費用は、Worker の中の台帳が 1 か月 300 USD（台帳 4 つの合計）までに抑えます。この通知は、台帳が正しく働いているかを外から確かめるために使います。
+質問にかかる費用は、Worker の中の台帳が 1 か月 300 USD（台帳 4 つの合計）までに抑えます。この通知は、台帳が正しく働いているかを、Cloudflare の請求の側から確かめるために使います。
 通知は知らせるだけで、利用を止めません。' \
     'スクリプトは cf alerting policies で作ろうとしましたが、Cloudflare が受け付けませんでした（上のエラー）。
 この通知は、従量課金のアカウントでだけ使えます。API トークンでサインインしているときは、Notifications の権限が足りないことがあります。' \
@@ -299,7 +304,7 @@ verify_mtls() {
   # 管理用のサーバーと同じ方法で、トークンを受け取れることを確かめます。
   http_call POST "https://$AUTH_MTLS_HOST/token" --cert "$certificate" --key "$key" \
     --data-urlencode 'grant_type=client_credentials' --data-urlencode "client_id=$admin_id" \
-    --data-urlencode 'scope=rag:query' --data-urlencode "audience=$API_AUDIENCE"
+    --data-urlencode "scope=$QUERY_SCOPE" --data-urlencode "audience=$API_AUDIENCE"
   expect_status "クライアント証明書を使って、$AUTH_MTLS_HOST でトークンを受け取れる" 200 \
     'mtls の手順が済んでいるかを確かめてください。403 のときは、ホスト名の mTLS がまだ有効になっていないか、証明書が失効しています。401 のときは、クライアントの登録が証明書と合っていません。'
 
@@ -327,7 +332,7 @@ verify_question() {
     --header "@$header_file" --header 'Content-Type: application/json' --data "{\"query\":\"$VERIFY_QUESTION\"}"
   rm -f "$header_file"
   expect_status "$API_MTLS_HOST に送った質問に、API が回答する" 200 \
-    'API Worker のログを確かめてください。状態コードの意味は docs/本番構成/01_構成と選んだ理由.md の「質問 1 件の処理の順」、ログの調べ方は docs/本番構成/03_運用の操作.md の「Workers Logs」にあります。'
+    'API Worker のログを確かめてください。状態コードの意味は docs/本番構成/01_構成と選んだ理由.md の「質問 1 件の処理の順」、ログの調べ方は docs/本番構成/03_運用の操作.md の「Workers Logs」にあります。503 のときは、TypeSafe AI と Anthropic のコンソールで、残高と利用の上限が足りているかも確かめてください。'
   if [[ "$HTTP_STATUS" == 200 ]] && json_valid "$HTTP_BODY"; then
     answer="$(json_query "$HTTP_BODY" 'String(d.answer ?? "").replace(/\s+/g, " ").slice(0, 200)')"
     VERIFY_RESULTS+=("  質問: $VERIFY_QUESTION" "  回答: $answer")

@@ -121,7 +121,7 @@ function ledgerFindings(status: LedgerStatus): Finding[] {
       level: 'warning',
       target: `費用が不明の質問（${label}）`,
       count: `${status.unknown} 件`,
-      lookAt: `監査用 D1 の audit_events で、source が ${source}、event が quota.unknown の行から操作 ID を調べ、AI Gateway の記録と照らし合わせてください。金額が分かったら、管理用の Queue に resolve_unknown を送って精算してください。`,
+      lookAt: `監査用 D1 の audit_events で、source が ${source}、event が quota.unknown の行から操作 ID と時刻を調べ、AI Gateway の記録と、TypeSafe AI と Anthropic の管理画面にある使用量を照らし合わせてください。金額が分かったら、管理用の Queue に resolve_unknown を送って精算してください。`,
       repeat: true,
     })
   }

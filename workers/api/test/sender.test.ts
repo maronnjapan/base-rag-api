@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest'
+import * as entrypoint from '../src/index.ts'
 import {
   API_HOST,
   AUDIENCE,
@@ -20,6 +21,15 @@ let signer: Signer
 
 beforeAll(async () => {
   signer = await newSigner()
+})
+
+describe('Worker の入口', () => {
+  it('関数とハンドラーだけを公開する', () => {
+    // 入口のモジュールが数値や文字列を公開していると、Workers の実行環境が Worker を起動できない。
+    const { default: handler, ...named } = entrypoint
+    expect(handler.fetch).toBeTypeOf('function')
+    for (const [name, value] of Object.entries(named)) expect(value, name).toBeTypeOf('function')
+  })
 })
 
 describe('受け付けるリクエスト', () => {
@@ -323,9 +333,9 @@ describe('権限', () => {
   })
 
   it('許可された種類の資料だけを検索する', async () => {
-    const { env, searches, ai } = harness(signer)
+    const { env, searches, services } = harness(signer)
     // 最初の検索で足りないと判定させ、追加の検索まで進める。
-    ai.judgments = ['INSUFFICIENT']
+    services.sufficiency = [0.1]
     const response = await callWithDpop(signer, env, { claims: { scope: 'rag:query rag:source' } })
     expect(response.status).toBe(200)
     expect(searches).toEqual(['source'])

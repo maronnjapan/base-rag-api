@@ -10,7 +10,7 @@ import { LEDGERS, type LedgerName, type ReserveRequest, type SettleOutcome, type
 /** 台帳に保存する文字列の長さの上限。監査記録 1 件の大きさを抑える。 */
 const MAX_TEXT_LENGTH = 256
 
-const STAGES: Record<Stage, true> = { embed: true, search: true, rerank: true, assess: true, generate: true }
+const STAGES: Record<Stage, true> = { route: true, embed: true, search: true, rerank: true, assess: true, generate: true }
 const SETTLE_OUTCOMES: Record<SettleOutcome, true> = { completed: true, insufficient: true, failed: true, aborted: true }
 
 /** 空でない、長さが上限までの文字列。 */

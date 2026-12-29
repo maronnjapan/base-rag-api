@@ -6,8 +6,11 @@ import { assertPermitted, authorizerOf, hostRoleOf, type Authorizer, type HostRo
 import type { ApiEnv } from './env.ts'
 import { ApiError } from './errors.ts'
 import { Meter, StopError } from './meter.ts'
-import { StageError, answer } from './pipeline.ts'
 import { LIMITS, PRICE_VERSION, assertWithinReservation, callLimits } from './prices.ts'
+import { providersOf } from './rag/config.ts'
+import { StageError } from './rag/errors.ts'
+import { answerModelsOf } from './rag/llm.ts'
+import { answer, type AnswerResult } from './rag/pipeline.ts'
 
 /**
  * API Worker の入口。受け付けるのは `POST /rag` だけである。
@@ -22,9 +25,9 @@ import { LIMITS, PRICE_VERSION, assertWithinReservation, callLimits } from './pr
  */
 
 /** 受付から、この時間までに終わらない質問は打ち切る。 */
-export const DEADLINE_MS = 45_000
+const DEADLINE_MS = 45_000
 /** 本文の大きさの上限。 */
-export const MAX_BODY_BYTES = 32 * 1024
+const MAX_BODY_BYTES = 32 * 1024
 /** 拒否の記録を、Worker の実行環境 1 つが 1 分に Queue へ送る件数の上限。 */
 const REJECTIONS_PER_MINUTE = 60
 
@@ -46,10 +49,11 @@ function contextOf(env: ApiEnv): Context {
   let authorize: Authorizer | undefined
   let configError: string | null = null
   try {
-    for (const name of ['PSEUDONYM_KEY', 'QUOTA', 'REPLAY', 'USER_RATE'] as const) {
+    for (const name of ['PSEUDONYM_KEY', 'TYPESAFE_API_KEY', 'QUOTA', 'REPLAY', 'USER_RATE'] as const) {
       if (!env[name]) throw new Error(`${name} is not bound`)
     }
-    assertWithinReservation({ judge: env.CF_JUDGE_MODEL, answer: env.CF_LLM_MODEL }, env.RAG_INDEXES.length)
+    if (providersOf(env.LLM_MODE).includes('claude') && !env.ANTHROPIC_API_KEY) throw new Error('ANTHROPIC_API_KEY is not bound')
+    assertWithinReservation(answerModelsOf(env), env.RAG_INDEXES)
     authorize = authorizerOf(env)
   } catch (error) {
     configError = String(error)
@@ -171,9 +175,14 @@ function failureOf(error: unknown): Failure {
     return { status: 500, code: 'internal_error', outcome: 'failed', reason: error.reason }
   }
   if (error instanceof StageError) return { status: 503, code: 'temporarily_unavailable', outcome: 'failed', reason: `${error.stage}:${error.reason}` }
-  // Workers AI か Vectorize の呼び出しが失敗した。メッセージは Workers Logs にだけ残す。
+  // モデルか Vectorize の呼び出しが失敗した。メッセージは Workers Logs にだけ残す。
   console.error(JSON.stringify({ event: 'api.upstream_error', message: String(error).slice(0, 300) }))
   return { status: 503, code: 'temporarily_unavailable', outcome: 'failed', reason: 'upstream_error' }
+}
+
+/** 回答ができたときに、JSON の応答と SSE の `result` イベントで返す内容。 */
+function bodyOf({ answer, provider, complexity, indexes, sources }: AnswerResult, operationId: string): Record<string, unknown> {
+  return { answer, provider, complexity, indexes, sources, operation_id: operationId }
 }
 
 interface Finish {
@@ -309,7 +318,7 @@ async function rag(request: Request, env: ApiEnv, context: Context, role: HostRo
     try {
       const result = await answer({ env, meter }, query, permitted)
       await settle({ outcome: result.outcome, status: 200, firstDeliveryMs: Date.now() - receivedAt })
-      return json(200, { answer: result.answer, indexes: result.indexes, sources: result.sources, operation_id: operationId })
+      return json(200, bodyOf(result, operationId))
     } catch (error) {
       const failure = failureOf(error)
       await settle(failure)
@@ -347,7 +356,7 @@ async function rag(request: Request, env: ApiEnv, context: Context, role: HostRo
       })
       await settle({ outcome: result.outcome, status: 200, firstDeliveryMs })
       // result は、正常に終わったときにだけ送る。
-      await send('result', { answer: result.answer, indexes: result.indexes, sources: result.sources, operation_id: operationId }, 5_000).catch(() => {})
+      await send('result', bodyOf(result, operationId), 5_000).catch(() => {})
     } catch (error) {
       const failure = failureOf(error)
       await settle({ ...failure, status: firstDeliveryMs === undefined ? failure.status : 200, firstDeliveryMs })

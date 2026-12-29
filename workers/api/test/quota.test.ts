@@ -1,8 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { QUOTA } from '../../shared/contracts.ts'
-import { INSUFFICIENT_ANSWER } from '../src/pipeline.ts'
-import { PRICE_VERSION, bytesOf, embedMax, rerankMax, searchCost, tokenCost } from '../src/prices.ts'
-import { MODEL, USAGE, call, callWithDpop, dpopProof, harness, newDpopKey, newSigner, tokenClaims, type Signer } from './support.ts'
+import { PRICE_VERSION, bytesOf, embedMax, judgeMax, rerankMax, searchCost, tokenCost } from '../src/prices.ts'
+import { CLAUDE_MODEL, JEV_MODEL, MODEL, USAGE, call, callWithDpop, dpopProof, harness, newDpopKey, newSigner, tokenClaims, type Signer } from './support.ts'
 
 let signer: Signer
 const QUERY = 'Hono のミドルウェアの書き方は？'
@@ -13,12 +12,17 @@ beforeAll(async () => {
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.restoreAllMocks()
 })
 
 /** 偽の資料 1 件を、並べ替えに渡すときのバイト数。 */
 const contextBytes = (kind: string, number: number) => bytesOf(`${kind}/file-${number}.md\n${kind} の資料 ${number} の本文`)
-const judgeCost = tokenCost(MODEL, USAGE.judge.prompt_tokens, USAGE.judge.completion_tokens)
-const answerCost = tokenCost(MODEL, USAGE.answer.prompt_tokens, USAGE.answer.completion_tokens)
+/** Jev の判定 1 回の金額。 */
+const JUDGE_COST = tokenCost(JEV_MODEL, USAGE.jev.input_tokens, 0)
+const WORKERS_AI_COST = tokenCost(MODEL, USAGE.workersAi.prompt_tokens, USAGE.workersAi.completion_tokens)
+const CLAUDE_COST = tokenCost(CLAUDE_MODEL, USAGE.claude.input_tokens, USAGE.claude.output_tokens)
+/** 質問の Embedding、検索、並べ替えの金額。偽の Workers AI は使用量を返さないので、最大額になる。 */
+const RETRIEVAL_COST = embedMax(QUERY) + searchCost() + rerankMax(bytesOf(QUERY), [contextBytes('docs', 1), contextBytes('docs', 2)])
 
 describe('利用者ごとの回数制限', () => {
   it('上限を超えたら 429 と Retry-After を返し、質問を実行しない', async () => {
@@ -159,33 +163,17 @@ describe('予算の予約', () => {
   })
 })
 
-describe('回答を作る処理', () => {
-  it('最初の検索で足りれば、検索、並べ替え、判定、生成を 1 回ずつ行う', async () => {
-    const { env, quota, ai, searches } = harness(signer)
-    const response = await callWithDpop(signer, env)
-    expect(await response.json()).toEqual({
-      answer: '回答です。[1]',
-      indexes: ['docs'],
-      sources: [
-        { ref: 1, path: 'docs/file-1.md', commit: 'abc123', kind: 'docs' },
-        { ref: 2, path: 'docs/file-2.md', commit: 'abc123', kind: 'docs' },
-      ],
-      operation_id: 'op_test',
-    })
-    expect(searches).toEqual(['docs'])
-    expect(ai.kinds()).toEqual(['embed', 'rerank', 'judge', 'answer'])
-    expect(quota.stages()).toEqual(['embed', 'search', 'rerank', 'assess', 'generate'])
-  })
-
-  it('費用のかかる呼び出しの前に、段階とモデルを台帳に記録する', async () => {
+describe('費用のかかる呼び出し', () => {
+  it('呼び出す前に、段階とモデルを台帳に記録する', async () => {
     const { env, quota } = harness(signer)
     await callWithDpop(signer, env)
     const checkpoints = quota.calls.flatMap(call => (call.method === 'checkpoint' ? [[call.stage, call.model]] : []))
     expect(checkpoints).toEqual([
+      ['route', JEV_MODEL],
       ['embed', '@cf/baai/bge-m3'],
       ['search', null],
       ['rerank', '@cf/baai/bge-reranker-base'],
-      ['assess', MODEL],
+      ['assess', JEV_MODEL],
       ['generate', MODEL],
     ])
   })
@@ -193,90 +181,68 @@ describe('回答を作る処理', () => {
   it('Workers AI の呼び出しは、すべて AI Gateway を通し、キャッシュとログを使わない', async () => {
     const { env, ai } = harness(signer)
     await callWithDpop(signer, env)
-    expect(ai.calls).toHaveLength(4)
+    expect(ai.calls).toHaveLength(3)
     for (const call of ai.calls) expect(call.options).toEqual({ gateway: { id: 'rag-gateway', skipCache: true, collectLog: false } })
   })
 
   it('かかった金額で精算する。使用量の分からない呼び出しは、最大額で数える', async () => {
     const { env, quota, audits } = harness(signer)
     await callWithDpop(signer, env)
-    const expected = embedMax(QUERY) + searchCost() + rerankMax(bytesOf(QUERY), [contextBytes('docs', 1), contextBytes('docs', 2)]) + judgeCost + answerCost
+    const expected = JUDGE_COST + RETRIEVAL_COST + JUDGE_COST + WORKERS_AI_COST
     expect(quota.settled()).toEqual({ operationId: 'op_test', amountMicroUsd: expected, outcome: 'completed', reason: undefined })
     expect(expected).toBeLessThan(QUOTA.reservationMicroUsd)
     expect(audits[0]).toMatchObject({ event: 'api.finished', outcome: 'completed', amount_microusd: expected, price_version: PRICE_VERSION, model: MODEL, operation_id: 'op_test' })
   })
 
-  it('最初の検索で足りなければ、残りの種類を検索して、もう一度だけ判定する', async () => {
-    const { env, quota, ai, searches } = harness(signer)
-    ai.judgments = ['INSUFFICIENT', 'SUFFICIENT']
-    const response = await callWithDpop(signer, env)
-    expect(await response.json()).toMatchObject({ answer: '回答です。[1]', indexes: ['docs', 'source', 'tests'] })
-    expect(searches).toEqual(['docs', 'source', 'tests'])
-    expect(ai.kinds()).toEqual(['embed', 'rerank', 'judge', 'rerank', 'judge', 'answer'])
-    expect(quota.stages()).toEqual(['embed', 'search', 'rerank', 'assess', 'search', 'search', 'rerank', 'assess', 'generate'])
-  })
-
-  it('質問の Embedding は 1 回しか作らない', async () => {
-    const { env, ai } = harness(signer)
-    ai.judgments = ['INSUFFICIENT', 'SUFFICIENT']
+  it('Claude の回答は、Claude の単価で精算する', async () => {
+    const { env, quota, services, audits } = harness(signer)
+    services.complexity = 'high'
     await callWithDpop(signer, env)
-    expect(ai.kinds().filter(kind => kind === 'embed')).toHaveLength(1)
+    expect(quota.settled()).toMatchObject({ amountMicroUsd: JUDGE_COST + RETRIEVAL_COST + JUDGE_COST + CLAUDE_COST, outcome: 'completed' })
+    expect(audits[0]).toMatchObject({ model: CLAUDE_MODEL })
   })
 
-  it('追加の検索でも足りなければ、決まった文を返し、回答を生成しない', async () => {
-    const { env, quota, ai, audits } = harness(signer)
-    ai.judgments = ['INSUFFICIENT']
-    const response = await callWithDpop(signer, env)
-    expect(response.status).toBe(200)
-    expect(await response.json()).toMatchObject({ answer: INSUFFICIENT_ANSWER, indexes: ['docs', 'source', 'tests'] })
-    expect(ai.kinds()).not.toContain('answer')
-    expect(quota.settled()).toMatchObject({ outcome: 'insufficient' })
-    expect(audits[0]).toMatchObject({ event: 'api.finished', outcome: 'insufficient', http_status: 200 })
-  })
-
-  it('追加の検索で上位の資料が変わらなければ、もう一度は判定しない', async () => {
-    const { env, ai, hits } = harness(signer)
-    ai.judgments = ['INSUFFICIENT']
-    hits.source = []
-    hits.tests = []
+  it('検索先の判定が失敗したときは、その判定を最大額で数えて、処理を続ける', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { env, quota, services } = harness(signer)
+    services.respond.route = () => Response.json({ detail: 'unavailable' }, { status: 500 })
     await callWithDpop(signer, env)
-    expect(ai.kinds()).toEqual(['embed', 'rerank', 'judge', 'rerank'])
+    const { state, questions } = services.last('route').body
+    const contexts = [contextBytes('docs', 1), contextBytes('docs', 2), contextBytes('source', 1), contextBytes('tests', 1)]
+    const amount = quota.settled()!.amountMicroUsd
+    const others = embedMax(QUERY) + searchCost() * 3 + rerankMax(bytesOf(QUERY), contexts) + JUDGE_COST + WORKERS_AI_COST
+    // 渡した問いは、送るときに type の名前が boolean から noul に変わる。最大額は、変わる前の長さで計算する。
+    expect(amount - others).toBe(judgeMax(bytesOf(JSON.stringify({ state, questions }).replaceAll('"noul"', '"boolean"'))))
+    expect(quota.settled()).toMatchObject({ outcome: 'completed' })
+    expect(quota.unknown()).toBeUndefined()
   })
 
-  it('資料が 1 件も見つからなければ、モデルを呼ばずに、足りないと答える', async () => {
-    const { env, ai, hits, searches } = harness(signer)
-    hits.docs = []
-    hits.source = []
-    hits.tests = []
-    const response = await callWithDpop(signer, env)
-    expect(await response.json()).toMatchObject({ answer: INSUFFICIENT_ANSWER, sources: [] })
-    expect(searches).toEqual(['docs', 'source', 'tests'])
-    expect(ai.kinds()).toEqual(['embed'])
-  })
-
-  it('検索先と種類の違う資料は使わない', async () => {
-    const { env, hits } = harness(signer)
-    hits.docs = [...hits.docs, { id: 'leak', metadata: { repository: 'hono', kind: 'source', path: 'src/secret.ts', text: '権限のない資料' } }]
-    const response = await callWithDpop(signer, env, { claims: { scope: 'rag:query rag:docs' } })
-    const body = await response.json() as { sources: { path: string }[] }
-    expect(body.sources.map(source => source.path)).toEqual(['docs/file-1.md', 'docs/file-2.md'])
-  })
-
-  it('判定の出力を読み取れないときは、資料の不足にせず、503 を返す', async () => {
-    const { env, quota, ai, audits } = harness(signer)
-    ai.judgments = ['たぶん答えられます']
+  it.each([400, 401, 402, 429, 529])('相手が処理の前に断った呼び出し（HTTP %i）は、0 で数える', async status => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { env, quota, services } = harness(signer, { LLM_MODE: 'claude' })
+    services.respond.generate = () => Response.json({ type: 'error', error: { type: 'error', message: 'rejected' } }, { status })
     const response = await callWithDpop(signer, env)
     expect(response.status).toBe(503)
-    expect(await response.json()).toMatchObject({ error: 'temporarily_unavailable', operation_id: 'op_test' })
-    expect(ai.kinds()).not.toContain('answer')
-    // 判定の呼び出しは終わっているので、そこまでの金額で精算する。
-    expect(quota.settled()).toMatchObject({ outcome: 'failed', reason: 'assess:judgment_unreadable' })
-    expect(audits[0]).toMatchObject({ event: 'api.finished', outcome: 'failed', http_status: 503, stage: 'assess' })
+    // 自動では、やり直さない。
+    expect(services.kinds().filter(kind => kind === 'generate')).toHaveLength(1)
+    expect(quota.unknown()).toBeUndefined()
+    expect(quota.settled()).toMatchObject({ outcome: 'failed', reason: 'upstream_error', amountMicroUsd: JUDGE_COST + RETRIEVAL_COST + JUDGE_COST })
   })
 
-  it('結果を受け取れなかった呼び出しがあるときは、払い戻さず、費用が不明と記録する', async () => {
+  it.each([500, 504])('処理を始めたかもしれない失敗（HTTP %i）は、払い戻さず、費用が不明と記録する', async status => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { env, quota, services } = harness(signer, { LLM_MODE: 'claude' })
+    services.respond.generate = () => Response.json({ type: 'error', error: { type: 'api_error', message: 'failed' } }, { status })
+    expect((await callWithDpop(signer, env)).status).toBe(503)
+    expect(services.kinds().filter(kind => kind === 'generate')).toHaveLength(1)
+    expect(quota.settled()).toBeUndefined()
+    expect(quota.unknown()).toBe('generate:upstream_error')
+  })
+
+  it('Workers AI の結果を受け取れなかったときも、払い戻さず、費用が不明と記録する', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
     const { env, quota, ai, audits } = harness(signer)
-    ai.failOn = kind => kind === 'answer'
+    ai.failOn = kind => kind === 'generate'
     const response = await callWithDpop(signer, env)
     expect(response.status).toBe(503)
     expect(quota.settled()).toBeUndefined()
@@ -286,46 +252,50 @@ describe('回答を作る処理', () => {
   })
 
   it('台帳が呼び出しを止めたら、その呼び出しを行わずに 503 を返す', async () => {
-    const { env, quota, ai } = harness(signer)
+    const { env, quota, ai, services } = harness(signer)
     quota.checkpointResponse = (stage, model) => (stage === 'generate' ? { proceed: false, reason: `stopped:model:${model}` } : { proceed: true, reason: null })
     const response = await callWithDpop(signer, env)
     expect(response.status).toBe(503)
-    expect(ai.kinds()).toEqual(['embed', 'rerank', 'judge'])
+    expect(ai.kinds()).toEqual(['embed', 'rerank'])
+    expect(services.kinds()).toEqual(['route', 'assess'])
     // 止められた呼び出しでは費用が発生していないので、そこまでの金額で精算する。
-    const expected = embedMax(QUERY) + searchCost() + rerankMax(bytesOf(QUERY), [contextBytes('docs', 1), contextBytes('docs', 2)]) + judgeCost
-    expect(quota.settled()).toMatchObject({ outcome: 'failed', amountMicroUsd: expected })
+    expect(quota.settled()).toMatchObject({ outcome: 'failed', amountMicroUsd: JUDGE_COST + RETRIEVAL_COST + JUDGE_COST })
   })
 
-  it('最初の呼び出しの前に止められたら、0 で精算する', async () => {
-    const { env, quota, ai } = harness(signer)
-    quota.checkpointResponse = () => ({ proceed: false, reason: 'stopped:intake' })
+  it('最初の呼び出しの前に止められたら、すべての種類を検索することはせず、0 で精算する', async () => {
+    const { env, quota, ai, services } = harness(signer)
+    quota.checkpointResponse = () => ({ proceed: false, reason: `stopped:model:${JEV_MODEL}` })
     const response = await callWithDpop(signer, env)
     expect(response.status).toBe(503)
     expect(ai.calls).toHaveLength(0)
+    expect(services.calls).toHaveLength(0)
     expect(quota.settled()).toMatchObject({ outcome: 'failed', amountMicroUsd: 0 })
   })
 
-  it('受付から 45 秒で打ち切り、504 を返す', async () => {
-    const { env, quota, ai, audits } = harness(signer)
-    ai.hangOn = kind => kind === 'judge'
+  it('受付から 45 秒で打ち切り、待っていた呼び出しを中断して、504 を返す', async () => {
+    const { env, quota, services, audits } = harness(signer)
+    services.hangOn = kind => kind === 'assess'
     const key = await newDpopKey()
     const token = await signer.sign(tokenClaims({ cnf: { jkt: key.jkt } }))
     const headers = { Authorization: `DPoP ${token}`, DPoP: await dpopProof(key, token) }
     // 時計だけを偽物にする。署名の検証は本物の非同期処理なので、判定の呼び出しに届くまで待ってから時計を進める。
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     const pending = call(env, { headers })
-    while (!ai.kinds().includes('judge')) await new Promise(resolve => setImmediate(resolve))
+    while (!services.kinds().includes('assess')) await new Promise(resolve => setImmediate(resolve))
     await vi.advanceTimersByTimeAsync(44_000)
     expect(quota.unknown()).toBeUndefined()
+    expect(services.aborted).toEqual([])
     await vi.advanceTimersByTimeAsync(1_500)
     const response = await pending
     expect(response.status).toBe(504)
     expect(await response.json()).toMatchObject({ error: 'deadline_exceeded' })
+    expect(services.aborted).toEqual(['assess'])
     expect(quota.unknown()).toBe('assess:deadline')
     expect(audits[0]).toMatchObject({ event: 'api.finished', outcome: 'failed', reason: 'deadline', http_status: 504 })
   })
 
   it('精算を記録できなくても、回答は返す', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
     const { env, quota } = harness(signer)
     const original = quota.namespace.get
     quota.namespace.get = ledger => ({ ...original(ledger), settle: async () => { throw new Error('unreachable') } })
@@ -349,6 +319,17 @@ describe('記録', () => {
     expect(audits[0].hash).toMatch(/^[0-9a-f]{64}$/)
   })
 
+  it.each(['route', 'assess', 'generate'] as const)('相手がエラーの応答に質問を書いて返しても、ログに書かない（%s）', async kind => {
+    const { env, services } = harness(signer, { LLM_MODE: 'claude' })
+    const secret = '秘密の質問'
+    services.respond[kind] = () => Response.json({ detail: `invalid: ${secret}`, error: { message: `invalid: ${secret}` } }, { status: 422 })
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await callWithDpop(signer, env, { body: { query: secret } })
+    const logged = errors.mock.calls.map(([line]) => String(line)).join('\n')
+    expect(logged).toContain(`${kind === 'generate' ? 'Anthropic' : 'TypeSafe AI'}: AI_APICallError (HTTP 422)`)
+    expect(logged).not.toContain(secret)
+  })
+
   it('拒否の記録を Queue に送る件数を抑える', async () => {
     const { env, audits } = harness(signer)
     const spy = vi.spyOn(console, 'log').mockImplementation(() => {})
@@ -369,15 +350,23 @@ describe('設定の誤り', () => {
     expect(ai.calls).toHaveLength(0)
   })
 
-  it('最大額が予約する金額を超えるモデルでは、質問を受け付けない', async () => {
-    const { env } = harness(signer, { CF_LLM_MODEL: '@cf/openai/gpt-oss-120b', CF_JUDGE_MODEL: '@cf/openai/gpt-oss-120b' })
-    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const response = await callWithDpop(signer, env)
-    spy.mockRestore()
-    expect(response.status).toBe(503)
+  it.each([
+    ['単価の分からない Claude のモデル', { CLAUDE_MODEL: 'claude-unknown' }],
+    ['知らない LLM_MODE', { LLM_MODE: 'openai' as never }],
+    ['検索先のない設定', { RAG_INDEXES: [] }],
+  ])('%s では、質問を受け付けない', async (_, overrides) => {
+    const { env, quota } = harness(signer, overrides)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect((await callWithDpop(signer, env)).status).toBe(503)
+    expect(quota.calls).toHaveLength(0)
   })
 
-  it.each(['QUOTA', 'REPLAY', 'USER_RATE', 'PSEUDONYM_KEY'] as const)('%s がなければ、質問を受け付けない', async name => {
+  it('Claude を使わない設定では、Anthropic の API キーと、Claude のモデルの単価がなくてもよい', async () => {
+    const { env } = harness(signer, { LLM_MODE: 'cloudflare', ANTHROPIC_API_KEY: undefined, CLAUDE_MODEL: 'claude-unknown' })
+    expect((await callWithDpop(signer, env)).status).toBe(200)
+  })
+
+  it.each(['QUOTA', 'REPLAY', 'USER_RATE', 'PSEUDONYM_KEY', 'TYPESAFE_API_KEY', 'ANTHROPIC_API_KEY'] as const)('%s がなければ、質問を受け付けない', async name => {
     const { env, ai } = harness(signer, { [name]: undefined })
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const response = await callWithDpop(signer, env)

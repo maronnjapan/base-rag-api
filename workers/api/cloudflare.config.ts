@@ -1,14 +1,17 @@
 import { bindings, defineConfig } from 'cf/config'
 import * as entrypoint from './src/index.ts' with { type: 'cf-worker' }
-import { resolveConfig } from '../../app/scripts/config.ts'
 import ragConfig from '../../rag.config.ts'
 import { COMPATIBILITY_DATE, stackOf } from '../shared/stack.ts'
+import { resolveConfig } from './scripts/config.ts'
+import { providersOf } from './src/rag/config.ts'
 
 /**
  * API Worker の構成。
  *
  * 検索先のインデックスとモデルは、リポジトリ直下の `rag.config.ts` から読む。
  * 名前とホスト名は、環境変数から決まる（`../shared/stack.ts`）。構築スクリプトが `production.env` から渡す。
+ *
+ * 手元（`cf dev`）では、TypeSafe AI と Anthropic の API キーを、このフォルダの `.dev.vars` に書く。
  */
 export default defineConfig(({ mode }) => {
   const stack = stackOf()
@@ -32,8 +35,12 @@ export default defineConfig(({ mode }) => {
         AI: bindings.ai(),
         ...Object.fromEntries(rag.indexes.map(index => [index.binding, bindings.vectorize({ name: indexNameOf(index.vectorize) })])),
         RAG_INDEXES: bindings.json(rag.indexes.map(({ name, binding, instructions }) => ({ name, binding, instructions }))),
+        LLM_MODE: bindings.text(rag.llm.mode),
         CF_LLM_MODEL: bindings.text(rag.llm.cloudflare),
-        CF_JUDGE_MODEL: bindings.text(stack.judgeModel || rag.llm.cloudflare),
+        CLAUDE_MODEL: bindings.text(rag.llm.claude),
+        TYPESAFE_API_KEY: bindings.secret(),
+        // Claude を使わない設定では、Anthropic の API キーを求めない。
+        ...(providersOf(rag.llm.mode).includes('claude') ? { ANTHROPIC_API_KEY: bindings.secret() } : {}),
         // 手元では AI Gateway を通さない。
         AI_GATEWAY_ID: bindings.text(local ? '' : stack.names.aiGateway),
         ISSUER: bindings.text(stack.issuer),

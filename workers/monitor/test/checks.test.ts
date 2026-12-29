@@ -338,11 +338,11 @@ describe('費用の急増', () => {
     const findings = await records()
 
     expect(findings).toHaveLength(1)
-    expect(findings[0]).toMatchObject({ key: 'cost/over_reservation', level: 'critical', target: '費用の急増', count: '直近 1 時間に、予約した金額（0.025 USD）を超えた精算が 1 件', repeat: true })
+    expect(findings[0]).toMatchObject({ key: 'cost/over_reservation', level: 'critical', target: '費用の急増', count: '直近 1 時間に、予約した金額（0.150 USD）を超えた精算が 1 件', repeat: true })
   })
 
   it('予約した金額と同じ精算と、1 時間より前の精算は数えない', async () => {
-    await seedEvents([settled(QUOTA.reservationMicroUsd), settled(90_000, ago(HOUR + 1))])
+    await seedEvents([settled(QUOTA.reservationMicroUsd), settled(QUOTA.reservationMicroUsd * 2, ago(HOUR + 1))])
 
     expect(await records()).toEqual([])
   })

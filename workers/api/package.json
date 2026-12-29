@@ -9,15 +9,23 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^4.0.115",
+    "@ai-sdk/typesafe-ai": "^3.0.47",
+    "ai": "^7.0.128",
     "eventsource-parser": "^3.1.1"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^2.2.3",
     "@cloudflare/workers-types": "5.20261203.1",
+    "@langchain/textsplitters": "^1.0.2",
     "@types/node": "^22.20.7",
     "cf": "^1.4.0",
     "hono": "^5.0.5",
+    "remark": "^15.0.1",
+    "remark-gfm": "^4.0.1",
+    "remark-mdx": "^3.1.1",
     "typescript": "^7.1.2",
+    "typescript-v5": "npm:typescript@~5.9.3",
     "vite": "^8.4.6",
     "vitest": "5.1.2"
   }

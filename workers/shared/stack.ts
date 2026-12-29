@@ -2,7 +2,7 @@
  * 本番の構成で、Worker とリソースに付ける名前とホスト名。
  *
  * `cloudflare.config.ts`（Node.js で評価される）と構築スクリプトが、同じ値を読む。
- * 値は環境変数で渡す。構築スクリプト（`scripts/production/setup.sh`）は、リポジトリ直下の `production.env` から読み込む。
+ * 値は環境変数で渡す。構築スクリプト（リポジトリ直下の `setup.sh`）は、`production.env` から読み込む。
  * 環境変数がないときは、手元の開発とテストで使う値になる。
  */
 export interface Stack {
@@ -56,8 +56,6 @@ export interface Stack {
    * 構築スクリプトが、署名鍵を作るときに `production.env` に書く。
    */
   authJwks: string
-  /** 資料が足りるかを判定する Workers AI のモデル。空のときは、回答を生成するモデルを使う。 */
-  judgeModel: string
 }
 
 type EnvSource = Record<string, string | undefined>
@@ -102,7 +100,6 @@ export function stackOf(env: EnvSource = processEnv): Stack {
     corsOrigins: (env.RAG_CORS_ORIGINS || '').split(',').map(origin => origin.trim()).filter(Boolean),
     turnstileSiteKey: env.RAG_TURNSTILE_SITE_KEY || '',
     authJwks: env.RAG_AUTH_JWKS || '{"keys":[]}',
-    judgeModel: env.RAG_JUDGE_MODEL || '',
   }
 }
 

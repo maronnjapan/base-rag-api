@@ -5,30 +5,9 @@
   "engines": { "node": ">=22.18.0" },
   "packageManager": "pnpm@11.25.0",
   "scripts": {
-    "index": "node --env-file-if-exists=.env app/scripts/index.ts",
-    "upload": "node app/scripts/upload.ts",
-    "check": "tsc --noEmit",
-    "test": "node --test app/test/*.test.ts",
-    "check:workers": "pnpm --filter \"./workers/*\" run check",
-    "test:workers": "pnpm --filter \"./workers/*\" run test",
-    "build:workers": "pnpm --filter \"./workers/*\" run build",
+    "check": "pnpm --filter \"./workers/*\" run check",
+    "test": "pnpm --filter \"./workers/*\" run test",
+    "build": "pnpm --filter \"./workers/*\" run build",
     "test:production": "node --disable-warning=ExperimentalWarning --test scripts/production/test/*.test.mjs"
-  },
-  "dependencies": {
-    "@ai-sdk/anthropic": "^4.0.115",
-    "@ai-sdk/typesafe-ai": "^3.0.47",
-    "ai": "^7.0.128",
-    "eventsource-parser": "^3.1.1",
-    "hono": "^4.13.23"
-  },
-  "devDependencies": {
-    "@cloudflare/workers-types": "5.20261203.1",
-    "@langchain/textsplitters": "^1.0.2",
-    "@types/node": "^22.20.7",
-    "remark": "^15.0.1",
-    "remark-gfm": "^4.0.1",
-    "remark-mdx": "^3.1.1",
-    "typescript": "~5.9.3",
-    "wrangler": "^4.171.0"
   }
 }

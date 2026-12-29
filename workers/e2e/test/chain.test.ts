@@ -1,7 +1,7 @@
 import { reset } from 'cloudflare:test'
 import { env, exports } from 'cloudflare:workers'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { callWithDpop, call, dpopProof, harness, newDpopKey, newSigner, tokenClaims } from '../../api/test/support.ts'
+import { CLAUDE_MODEL, JEV_MODEL, callWithDpop, call, dpopProof, harness, newDpopKey, newSigner, tokenClaims } from '../../api/test/support.ts'
 import migration from '../../audit/migrations/0001_audit.sql?raw'
 import { handleAuditBatch } from '../../audit/src/consumer.ts'
 import { LEDGERS, QUOTA } from '../../shared/contracts.ts'
@@ -46,6 +46,11 @@ function api() {
   return harness(signer, { QUOTA: exports.Quota, REPLAY: exports.Replay })
 }
 
+/** 4 つの台帳で、指定した対象を止める。 */
+async function stopAll(scope) {
+  for (const ledger of LEDGERS) await exports.Quota.getByName(`ledger-${ledger}`).setStop(scope, 'テスト', 'operator-1', ledger)
+}
+
 /** Audit Worker の処理に、記録を Queue のメッセージとして渡す。 */
 async function store(events) {
   const messages = events.map((body, index) => ({ id: `msg-${index}-${crypto.randomUUID()}`, timestamp: new Date(), body, ack: vi.fn(), retry: vi.fn() }))
@@ -85,18 +90,30 @@ describe('API と台帳', () => {
     expect(finished).toMatchObject({ outcome: 'completed', operation_id: body.operation_id, amount_microusd: after.settled })
   })
 
-  it('同じ Idempotency-Key の再送は、Workers AI を呼ばずに 409 を返す', async () => {
-    const { env: apiEnv, ai } = api()
+  it('Claude で答えた質問でも、実行環境の fetch を通して、予約から精算まで進む', async () => {
+    const { env: apiEnv, services, audits } = api()
+    services.complexity = 'high'
+    const response = await callWithDpop(signer, apiEnv, { body: { query: 'Hono のミドルウェアの書き方は？', stream: true } })
+    expect(response.status).toBe(200)
+    const events = await response.text()
+    expect(events).toContain('event: result')
+    expect(events).toContain('"provider":"claude"')
+    expect(await totals()).toMatchObject({ held: 0, running: 0, unknown: 0 })
+    expect(audits.find(event => event.event === 'api.finished')).toMatchObject({ outcome: 'completed', model: CLAUDE_MODEL, amount_microusd: (await totals()).settled })
+  })
+
+  it('同じ Idempotency-Key の再送は、モデルを呼ばずに 409 を返す', async () => {
+    const { env: apiEnv, ai, services } = api()
     const headers = { 'Idempotency-Key': 'retry-1' }
     const first = await callWithDpop(signer, apiEnv, { headers })
     expect(first.status).toBe(200)
-    const calls = ai.calls.length
+    const calls = ai.calls.length + services.calls.length
     const settled = (await totals()).settled
 
     const second = await callWithDpop(signer, apiEnv, { headers })
     expect(second.status).toBe(409)
     expect(await second.json()).toMatchObject({ error: 'duplicate_request', state: 'settled', same_input: true })
-    expect(ai.calls).toHaveLength(calls)
+    expect(ai.calls.length + services.calls.length).toBe(calls)
     expect((await totals()).settled).toBe(settled)
   })
 
@@ -112,31 +129,38 @@ describe('API と台帳', () => {
 
   it('Workers AI の応答を受け取れなかった質問は、予約した金額が確保されたまま残る', async () => {
     const { env: apiEnv, ai } = api()
-    ai.failOn = kind => kind === 'answer'
+    ai.failOn = kind => kind === 'generate'
     const response = await callWithDpop(signer, apiEnv)
     expect(response.status).toBe(503)
     expect(await totals()).toMatchObject({ settled: 0, held: QUOTA.reservationMicroUsd, running: 0, unknown: 1 })
   })
 
   it('受付を止めた台帳は予約を断り、再開すると受け付ける', async () => {
-    const { env: apiEnv, ai } = api()
-    for (const ledger of LEDGERS) await exports.Quota.getByName(`ledger-${ledger}`).setStop('intake', 'テスト', 'operator-1', ledger)
+    const { env: apiEnv, ai, services } = api()
+    await stopAll('intake')
     const stopped = await callWithDpop(signer, apiEnv)
     expect(stopped.status).toBe(503)
     expect(ai.calls).toHaveLength(0)
+    expect(services.calls).toHaveLength(0)
 
     for (const ledger of LEDGERS) await exports.Quota.getByName(`ledger-${ledger}`).clearStop('intake', 'operator-1', ledger)
     expect((await callWithDpop(signer, apiEnv)).status).toBe(200)
   })
 
-  it('回答の生成を止めた台帳では、生成を呼ばずに終える', async () => {
-    const { env: apiEnv, ai } = api()
-    for (const ledger of LEDGERS) await exports.Quota.getByName(`ledger-${ledger}`).setStop(`model:${apiEnv.CF_LLM_MODEL}`, 'テスト', 'operator-1', ledger)
-    const response = await callWithDpop(signer, apiEnv)
-    expect(response.status).toBe(503)
-    // 判定と生成は同じモデルなので、どちらも呼ばれない。
-    expect(ai.kinds()).not.toContain('answer')
-    expect(ai.kinds()).not.toContain('judge')
+  it('モデルの呼び出しを止めた台帳では、そのモデルを呼ばずに終える', async () => {
+    const { env: apiEnv, ai, services } = api()
+    await stopAll(`model:${apiEnv.CF_LLM_MODEL}`)
+    expect((await callWithDpop(signer, apiEnv)).status).toBe(503)
+    // 回答の生成の前に終わり、判定までの費用で精算される。
+    expect(ai.kinds()).toEqual(['embed', 'rerank'])
+    expect(services.kinds()).toEqual(['route', 'assess'])
+
+    await stopAll(`model:${JEV_MODEL}`)
+    expect((await callWithDpop(signer, apiEnv)).status).toBe(503)
+    // 最初に呼ぶのは Jev なので、何も呼ばれない。
+    expect(ai.calls).toHaveLength(2)
+    expect(services.calls).toHaveLength(2)
+    expect(await totals()).toMatchObject({ held: 0, running: 0, unknown: 0 })
   })
 })
 

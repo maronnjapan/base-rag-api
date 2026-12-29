@@ -1,7 +1,7 @@
 // 構築スクリプトの部品（helpers/）のテストです。Cloudflare には接続しません。
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -220,13 +220,38 @@ test('登録: 内容が同じクライアントは書き込まず、登録済み
   assert.deepEqual([planned.clients[0].action, planned.user.action], ['planned', 'planned'])
 })
 
-test('ベクトルの分割: 行数の上限ごとにファイルを分け、空行を除く', () => {
+test('構成: 依存パッケージを入れる前でも求められ、動かない rag.config.ts は、直し方を表示して止まる', () => {
+  // stack-info.mjs が読むファイルだけを一時フォルダーに写します。node_modules がない場所なので、npm のパッケージを読み込むと失敗します。
   const dir = workDir()
-  const input = join(dir, 'vectors.ndjson')
-  writeFileSync(input, ['{"id":"1"}', '{"id":"2"}', '', '{"id":"3"}', '{"id":"4"}', '{"id":"5"}', ''].join('\n'))
-  const files = execFileSync('node', [join(helpers, 'ndjson-batches.mjs'), input, join(dir, 'out'), '2'], { encoding: 'utf8' }).trim().split('\n')
-  assert.equal(files.length, 3)
-  assert.deepEqual(files.map(file => readFileSync(file, 'utf8').trim().split('\n').length), [2, 2, 1])
+  const sources = ['rag.config.ts', 'scripts/production/helpers', 'workers/api/scripts', 'workers/api/src', 'workers/shared']
+  for (const path of sources) cpSync(join(root, path), join(dir, path), { recursive: true, filter: source => !source.includes('node_modules') })
+  const original = readFileSync(join(dir, 'rag.config.ts'), 'utf8')
+  const infoOf = change => {
+    writeFileSync(join(dir, 'rag.config.ts'), change(original))
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('RAG_')))
+    return spawnSync('node', ['--disable-warning=ExperimentalWarning', join(dir, 'scripts/production/helpers/stack-info.mjs')], { env: { ...env, RAG_ZONE: 'example.test' }, encoding: 'utf8' })
+  }
+
+  const info = JSON.parse(infoOf(text => text).stdout)
+  assert.equal(info.apiHost, 'rag-api.example.test')
+  assert.equal(info.queryScope, 'rag:query rag:docs rag:source rag:tests')
+  assert.equal(info.claudeModel, 'claude-sonnet-4-6')
+  assert.equal(JSON.parse(infoOf(text => text.replace("mode: 'auto'", "mode: 'cloudflare'")).stdout).claudeModel, '')
+
+  const mistakes = [
+    [text => text.replace("mode: 'auto'", "mode: 'openai'"), /llm\.mode の値を使えません: openai/],
+    [text => text.replace('claude-sonnet-4-6', 'claude-unknown'), /llm\.claude に書いたモデルの単価が分かりません: claude-unknown/],
+    [text => text.replace('    tests:', "    wiki: '社内の Wiki を確認する必要があるか？',\n    tests:"), /スコープがありません: wiki\n使える種類: docs、source、tests\n.*README\.md/],
+    [text => text.replace(/ {2}indexes: \{[\s\S]*?\n {2}\},/, '  indexes: {},'), /indexes に、資料の種類がありません/],
+    [text => text.replace("name: 'oss',", "name: 'oss' oops,"), /rag\.config\.ts を読めませんでした。\n.*rag\.config\.ts:\d+/],
+  ]
+  for (const [change, message] of mistakes) {
+    assert.notEqual(change(original), original, String(message))
+    const result = infoOf(change)
+    assert.equal(result.status, 1, result.stdout)
+    assert.match(result.stderr, message)
+    assert.equal(result.stdout, '')
+  }
 })
 
 test('R2 のルール: 同じルールがあれば書き換えず、ほかのルールを残す', () => {

@@ -1,4 +1,5 @@
 import type { QuotaRpc, Stage } from '../../shared/contracts.ts'
+import { UpstreamError } from './rag/errors.ts'
 
 /** 質問の処理を、途中で終える理由。 */
 export type StopReason = 'deadline' | 'client_disconnected' | 'call_limit' | 'checkpoint_refused'
@@ -76,12 +77,22 @@ export class Meter {
     return call
   }
 
-  /** 呼び出しを 1 回行う。`costOf` が `null` を返したときは、最大額を記録する。 */
-  async call<T>(stage: Stage, model: string | null, maxMicroUsd: number, invoke: () => Promise<T>, costOf: (result: T) => number | null): Promise<T> {
+  /**
+   * 呼び出しを 1 回行う。`costOf` が `null` を返したときは、最大額を記録する。
+   * `invoke` に渡す signal は、結果を待つのをやめたときに中断される。
+   */
+  async call<T>(stage: Stage, model: string | null, maxMicroUsd: number, invoke: (signal: AbortSignal) => Promise<T>, costOf: (result: T) => number | null): Promise<T> {
     const call = await this.begin(stage, model, maxMicroUsd)
-    const result = await this.withinDeadline(invoke(), stage)
-    this.finish(call, costOf(result))
-    return result
+    const controller = new AbortController()
+    try {
+      const result = await this.withinDeadline(invoke(controller.signal), stage)
+      this.finish(call, costOf(result))
+      return result
+    } catch (error) {
+      controller.abort()
+      this.fail(call, error)
+      throw error
+    }
   }
 
   /** 結果を受け取った呼び出しの金額を記録する。`microUsd` が `null` のときは、最大額を記録する。 */
@@ -90,7 +101,22 @@ export class Meter {
     call.microUsd = microUsd ?? call.maxMicroUsd
   }
 
-  /** 制限時間までに終わらなければ、StopError を投げる。始めた呼び出しは止められないので、金額は分からないまま残る。 */
+  /**
+   * 失敗した呼び出しを記録する。相手がモデルを動かす前に断ったことが分かるときは、0 を記録する。
+   * ほかの失敗では、費用が発生したかどうかが分からないので、金額は分からないまま残る。
+   */
+  fail(call: MeteredCall, error: unknown): void {
+    if (error instanceof UpstreamError && error.rejected) this.finish(call, 0)
+  }
+
+  /** 結果を受け取れなかった呼び出しを、最大額で数える。その段階の結果がなくても、処理を続けられるときに使う。 */
+  assumeMaximum(stage: Stage): void {
+    for (const call of this.calls) {
+      if (call.stage === stage && call.state === 'running') this.finish(call, null)
+    }
+  }
+
+  /** 制限時間までに終わらなければ、StopError を投げる。始めた呼び出しの金額は、分からないまま残る。 */
   withinDeadline<T>(promise: Promise<T>, stage: Stage): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined
     const timeout = new Promise<never>((_, reject) => {

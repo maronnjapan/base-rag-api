@@ -15,8 +15,8 @@ const isSetting = name => ALLOWED_NAME.test(name) && !SECRET_NAME.test(name)
 const ASSIGNMENT = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/
 
 const HEADER = [
-  '# 本番の構成の設定です。scripts/production/setup.sh が読み書きします。',
-  '# このファイルは Git に入れません。項目の説明は production.env.example にあります。',
+  '# 本番の構成の設定です。リポジトリの直下の setup.sh が読み書きします。',
+  '# このファイルは Git に入れません。項目の説明は scripts/production/production.env.example にあります。',
   '# API トークンやパスワードは、このファイルに書きません。',
   '',
 ].join('\n')

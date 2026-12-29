@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# setup.sh、control.sh、rotate-signing-key.sh が共用する部品です。このファイルは、単体では実行しません。
+# リポジトリの直下の setup.sh と、このフォルダーの control.sh、rotate-signing-key.sh が共用する部品です。
+# このファイルは、単体では実行しません。
 #
 # 入っているもの:
 #   - 画面への表示（見出し、結果、手作業の案内）
@@ -64,7 +65,7 @@ lib_init() {
   # cf は、Worker のパッケージに入っているものを使います。CF_BIN を指定すると、そのコマンドを使います。
   CF_BIN="${CF_BIN:-$WORKERS_DIR/auth/node_modules/.bin/cf}"
   CURL_BIN="${CURL_BIN:-curl}"
-  SETUP_COMMAND="bash $(quote_args "$SCRIPT_DIR/setup.sh")"
+  SETUP_COMMAND="$(quote_args "$REPO_ROOT/setup.sh")"
 
   # cf が利用状況を送らないようにします。
   export CF_SEND_TELEMETRY=false DO_NOT_TRACK=1
@@ -498,9 +499,15 @@ process.stdin.setEncoding("utf8").on("data", chunk => { text += chunk }).on("end
   [[ $index -eq ${#names[@]} ]] || die 'JSON から値を読めませんでした。'
 }
 
+# run_ts <TypeScript のファイル> [引数]...: Node.js で、TypeScript のファイルをそのまま実行します。
+#   Node.js 22 は、この使い方を試験的な機能として警告します。画面の案内が読みにくくなるので、その警告だけを止めます。
+run_ts() {
+  node --disable-warning=ExperimentalWarning "$@"
+}
+
 # 設定から、Worker、ホスト、リソースの名前を求めます。
 load_stack() {
-  STACK_JSON="$(node "$HELPERS_DIR/stack-info.mjs" "$REPO_ROOT")" || die '構成の名前を求められませんでした。workers/shared/stack.ts を読めるかどうかを確かめてください。'
+  STACK_JSON="$(run_ts "$HELPERS_DIR/stack-info.mjs")" || die '設定から、構成の名前を求められませんでした。' '上に表示された原因を直してから、もう一度実行してください。'
   json_assign "$STACK_JSON" \
     PREFIX=d.prefix ZONE=d.zone MTLS='d.mtls ? "on" : "off"' \
     AUTH_HOST=d.authHost AUTH_MTLS_HOST=d.authMtlsHost API_HOST=d.apiHost API_MTLS_HOST=d.apiMtlsHost \
@@ -510,7 +517,7 @@ load_stack() {
     AUDIT_QUEUE=d.names.auditQueue AUDIT_DLQ=d.names.auditDeadLetterQueue CONTROL_QUEUE=d.names.controlQueue \
     AUDIT_BUCKET=d.names.auditBucket AI_GATEWAY=d.names.aiGateway \
     MONITOR_CLIENT_ID=d.monitorClientId ALERT_EMAIL_TO=d.alertEmailTo ALERT_EMAIL_FROM=d.alertEmailFrom \
-    VECTOR_DIMENSIONS=d.dimensions
+    VECTOR_DIMENSIONS=d.dimensions CLAUDE_MODEL=d.claudeModel QUERY_SCOPE=d.queryScope
 }
 
 # ゾーンを指定する引数です。ID が分かっていれば ID を、分からなければドメイン名を使います。

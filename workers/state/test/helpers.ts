@@ -28,6 +28,12 @@ export async function native<Call>(call: Call): Promise<Awaited<Call>> {
   return await call
 }
 
+/**
+ * テストで予約する金額（0.025 USD）。設計の資料の計算例にそろえる。
+ * 台帳は、渡された金額をそのまま予約する。本番で予約する金額（`QUOTA.reservationMicroUsd`）を変えても、台帳の動きは変わらない。
+ */
+const RESERVATION = 25_000
+
 let requestCount = 0
 
 /** 予約のリクエストを作る。呼ぶたびに、操作キーとリクエスト ID が変わる。 */
@@ -39,7 +45,7 @@ export function reserveRequest(overrides: Partial<ReserveRequest> = {}): Reserve
     inputHash: `input-${requestCount}`,
     actorRef: 'v1_actor_1',
     requestId: `req_${requestCount}`,
-    amountMicroUsd: QUOTA.reservationMicroUsd,
+    amountMicroUsd: RESERVATION,
     priceVersion: '2031-01',
     ...overrides,
   }

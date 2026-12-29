@@ -20,8 +20,8 @@ step_prereq() {
 
   local worker need_install=0
   cf_available || need_install=1
-  # 直下の依存パッケージは、資料を分割するために使います。
-  [[ -d "$REPO_ROOT/node_modules" ]] || need_install=1
+  # pnpm は、入れたときの pnpm-lock.yaml の写しを node_modules に残します。リポジトリを更新して内容が変わったら、入れ直します。
+  cmp -s "$REPO_ROOT/pnpm-lock.yaml" "$REPO_ROOT/node_modules/.pnpm/lock.yaml" || need_install=1
   for worker in "${PRODUCTION_WORKERS[@]}"; do
     [[ -d "$WORKERS_DIR/$worker/node_modules" ]] || need_install=1
   done
@@ -33,7 +33,7 @@ step_prereq() {
     if [[ $DRY_RUN -eq 1 ]]; then
       note "--dry-run なので実行しません: (cd $(quote_args "$REPO_ROOT") && npx -y $pnpm install --frozen-lockfile)"
     else
-      note "依存パッケージが入っていないので、${pnpm} で入れます。"
+      note "依存パッケージが入っていないか、古いので、${pnpm} で入れます。"
       until (cd "$REPO_ROOT" && npx -y "$pnpm" install --frozen-lockfile); do
         problem '依存パッケージを入れられませんでした。上のエラーを確かめてください。'
         ask_retry || exit 1
