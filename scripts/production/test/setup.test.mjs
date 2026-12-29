@@ -470,7 +470,7 @@ test('入力がそろっていない構築は、できる所まで進めて、�
   assert.deepEqual(changingCommands(files).map(command => command.split(' ').slice(0, 4).join(' ')), ['vectorize vectors upsert oss-docs'])
 })
 
-/** 前に登録した資料が 3 つのインデックスにある状態を作ります。oss-docs は、一覧が 2 回に分かれる件数にします。 */
+/** 前に登録した資料が 3 つのインデックスにある状態を作ります。oss-docs は、一覧が 2 回、削除が 11 回に分かれる件数にします。 */
 function registered(files, extra = {}) {
   const config = { dimensions: 1024, metric: 'cosine' }
   const index = (name, count) => ({ name, config, vectors: count, ids: Array.from({ length: count }, (_, number) => `old-${number}`) })
@@ -506,9 +506,9 @@ test('RAG_RESET_VECTORS=1 を付けると、登録済みの資料をすべて削
   assert.equal(done.status, 0, done.output)
   assert.match(done.stdout, /完了: ベクトルの削除 oss-docs（1001 件）/)
   // インデックスごとに、削除が反映されてから送信します。対象の資料がない oss-tests は、空になります。
+  // 1 回に削除できるのは 100 件までなので、1001 件は 11 回に分けて削除します。
   assert.deepEqual(vectorCommands(files), [
-    'vectorize vectors bulk-delete --index-name oss-docs',
-    'vectorize vectors bulk-delete --index-name oss-docs',
+    ...Array(11).fill('vectorize vectors bulk-delete --index-name oss-docs'),
     'vectorize vectors upsert oss-docs',
     'vectorize vectors bulk-delete --index-name oss-source',
     'vectorize vectors upsert oss-source',

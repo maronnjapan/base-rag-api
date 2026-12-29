@@ -275,9 +275,11 @@ create_vector_files() {
   done
 }
 
-# 一覧で 1 回に取得し、1 回に削除するベクトルの数です。一覧で取得できる数の上限に合わせています。
+# 一覧で 1 回に取得するベクトルの数です。取得できる数の上限に合わせています。
 #   https://developers.cloudflare.com/vectorize/platform/limits/
 CLEAR_PAGE_SIZE=1000
+# 1 回に削除するベクトルの数です。100 件を超える ID を渡すと、削除がエラーになります。
+CLEAR_DELETE_SIZE=100
 
 # confirm_reset <インデックスの名前>...: 登録済みの資料を削除してよいかを確かめます。やめると答えたときは 0 以外を返します。
 confirm_reset() {
@@ -295,10 +297,10 @@ confirm_reset() {
 # clear_vectors <インデックスの名前>: 登録済みのベクトルをすべて削除し、なくなるまで待ちます。
 #   インデックスは残します。デプロイ済みの API Worker が、同じ名前で作り直したインデックスを使えるかどうかを、確かめられていないためです。
 clear_vectors() {
-  local index="$1" cursor='' body count total=0
-  local -a page=()
+  local index="$1" cursor='' body count size total=0
+  local -a page=() bodies=()
   if [[ $DRY_RUN -eq 1 ]]; then
-    note "--dry-run なので実行しません: cf vectorize vectors bulk-delete --index-name $index --body <登録済みのすべての ID>"
+    note "--dry-run なので実行しません: cf vectorize vectors bulk-delete --index-name $index --body <登録済みの ID を ${CLEAR_DELETE_SIZE} 件ごとに分けたもの>"
     changed "ベクトルの削除 $index"
     return 0
   fi
@@ -308,15 +310,19 @@ clear_vectors() {
     page=(vectorize vectors list --index-name "$index" --result-count "$CLEAR_PAGE_SIZE")
     if [[ -n "$cursor" ]]; then page+=(--cursor "$cursor"); fi
     cf_must_read "${page[@]}"
-    json_assign "$CF_OUT" count=d.vectors.length body='({ ids: d.vectors.map(vector => vector.id) })' cursor='d.isTruncated ? d.nextCursor : ""'
-    if [[ $count -gt 0 ]]; then
+    json_assign "$CF_OUT" count=d.vectors.length cursor='d.isTruncated ? d.nextCursor : ""'
+    # 削除に渡す本文を、1 行に 1 回分ずつ作ります。
+    mapfile -t bodies < <(json_query "$CF_OUT" "d.vectors.flatMap((_, start, all) => start % $CLEAR_DELETE_SIZE ? [] : [JSON.stringify({ ids: all.slice(start, start + $CLEAR_DELETE_SIZE).map(vector => vector.id) })]).join('\n')")
+    for body in "${bodies[@]}"; do
+      size=$((count < CLEAR_DELETE_SIZE ? count : CLEAR_DELETE_SIZE))
       until cf_try_change vectorize vectors bulk-delete --index-name "$index" --body "$body"; do
         # ID の一覧は長いので、件数だけを表示します。
-        show_cf_failure vectorize vectors bulk-delete --index-name "$index" --body "<${count} 件の ID>"
+        show_cf_failure vectorize vectors bulk-delete --index-name "$index" --body "<${size} 件の ID>"
         ask_retry || exit 1
       done
-      total=$((total + count))
-    fi
+      total=$((total + size))
+      count=$((count - size))
+    done
     [[ -n "$cursor" ]] || break
   done
   if [[ $total -gt 0 ]]; then wait_until_cleared "$index"; fi

@@ -315,6 +315,8 @@ switch (true) {
     if (!index) fail(`index not found: ${flags['index-name']}`)
     const { ids } = bodyOf(flags)
     if (!Array.isArray(ids) || ids.length === 0 || !ids.every(value => typeof value === 'string')) fail('ids must be a list of strings')
+    // 1 回に削除できる ID は 100 件までです。一覧で 1 回に取得できる件数（1000 件）より少ない数です。
+    if (ids.length > 100) fail(`too many ids: ${ids.length} (max 100)`)
     index.deleting = [...(index.deleting ?? []), ...ids]
     index.deletesAfter = state.vectorDeletesAfter
     save()
