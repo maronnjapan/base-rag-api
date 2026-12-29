@@ -39,7 +39,7 @@ describe('DPoP proof', () => {
 
   it('署名は、ヘッダーに入れた公開鍵で検証できる', async () => {
     const key = await generateDpopKey()
-    const proof = await createDpopProof(key, { htm: 'POST', htu: 'https://api.example.com/rag', accessToken: 'token-1', nonce: 'nonce-1' })
+    const proof = await createDpopProof(key, { htm: 'POST', htu: 'https://rag-api.example.com/rag', accessToken: 'token-1', nonce: 'nonce-1' })
     const [header, payload, signature] = proof.split('.')
 
     const publicKey = await crypto.subtle.importKey('jwk', decodePart(header).jwk as JsonWebKey, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify'])
@@ -54,7 +54,7 @@ describe('DPoP proof', () => {
   it('アクセストークンを渡すと、そのハッシュを ath に入れる', async () => {
     const key = await generateDpopKey()
 
-    const proof = await createDpopProof(key, { htm: 'POST', htu: 'https://api.example.com/rag', accessToken: 'eyJhbGciOiJFUzI1NiJ9.payload.signature' })
+    const proof = await createDpopProof(key, { htm: 'POST', htu: 'https://rag-api.example.com/rag', accessToken: 'eyJhbGciOiJFUzI1NiJ9.payload.signature' })
 
     const expected = base64Url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('eyJhbGciOiJFUzI1NiJ9.payload.signature')))
     const claims = decodePart(proof.split('.')[1])

@@ -67,11 +67,11 @@ TypeSafe AI の判定用モデル **Jev**（`typesafe-ai/jev`）に問いと判�
 
 ## Worker に渡される設定値と秘密情報
 
-管理者が `setup.sh` を実行すると、`rag.config.ts` から Worker 名と設定を含む `wrangler.jsonc` が生成されます。管理者は Cloudflare のコマンドラインツール Wrangler で次の操作を実行できます。
+管理者が `setup.sh` を実行すると、`rag.config.ts` から Worker 名と設定を含む `wrangler.jsonc` が生成され、Worker が API キーなどの秘密情報と一緒に Cloudflare に配置されます。Worker を配置し、リクエストを受け付けられる状態にする操作を**デプロイ**と呼びます。管理者は Cloudflare のコマンドラインツール Wrangler で次の操作を個別に実行することもできます。
 
 - `wrangler dev` で Worker を手元で起動します。
-- `wrangler deploy` で Worker を Cloudflare に配置し、リクエストを受け付けられる状態にします。この操作を**デプロイ**と呼びます。
-- `wrangler secret put` で API キーなどの秘密情報を Cloudflare に保存します。
+- `wrangler deploy` で Worker をデプロイします。保存済みの秘密情報は残ります。
+- `wrangler secret put` で秘密情報を 1 つずつ Cloudflare に保存します。
 
 Worker には HTTP リクエストごとに `env` オブジェクトが渡されます。プロパティには Cloudflare のサービスを呼び出す**バインディング**、公開できる設定値（**vars**）、秘密情報（**Secret**）があります。バインディングと vars は `wrangler.jsonc` に記載されます。同梱の設定では次の値が使われます。
 
@@ -89,7 +89,7 @@ Worker には HTTP リクエストごとに `env` オブジェクトが渡され
 
 Index 名、プロパティ名、判定用の問いはリクエストごとに `env.RAG_INDEXES` から読み込まれます。Index を追加、削除、改名しても Worker のコードを変える必要はありません。
 
-Secret には、デプロイ先では `wrangler secret put <名前>` で保存した値が、手元の `wrangler dev` では `.dev.vars` の値が使われます。
+Secret には、デプロイ先では `setup.sh` か `wrangler secret put <名前>` で保存した値が、手元の `wrangler dev` では `.dev.vars` の値が使われます。
 
 ## リクエストを受け付けるコード
 

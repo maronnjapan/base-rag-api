@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# シークレットを用意する手順と、通知メールの手作業を案内する手順です。
+# シークレットを用意する手順と、通知メールを送れるようにする手順です。
 # setup.sh が読み込みます。単体では実行しません。
 #
 # シークレットは 1 回だけ作り、.production/secrets.json に保管します。
@@ -65,17 +65,31 @@ guard_stable_secrets() {
   done
   if [[ ${#lost[@]} -eq 0 ]]; then return 0; fi
 
-  MANUAL_ITEMS+=("secrets-restore|シークレットの保管ファイルを戻す")
   {
-    printf '\n手作業が残っているので、ここで止まります: シークレットの保管ファイルを戻す\n'
+    printf '\n手作業が必要です: シークレットの保管ファイルを戻す\n'
     printf '次のシークレットは、Worker %s には設定されていますが、手元の保管ファイルにはありません。\n' "$AUTH_WORKER"
     printf '  %s\n' "${lost[@]}"
     printf 'このまま進めると新しい値が作られ、Worker のシークレットが置き換わります。\n'
     printf '  OIDC_SIGNING_JWKS を置き換えると、発行済みのアクセストークンと ID トークンが、検証を通らなくなります。\n'
     printf '  PSEUDONYM_KEY を置き換えると、監査記録の利用者の仮名が変わり、過去の記録と突き合わせられなくなります。\n'
     printf '  利用者ごとの利用量も、新しい仮名で数え直されます。\n'
-    printf '控えておいた secrets.json を次の場所に戻してから、続きから実行してください。\n'
+    printf '控えておいた secrets.json を、次の場所に戻してください。\n'
     printf '  %s\n' "$SECRETS_FILE"
+  } >&2
+  if [[ $INTERACTIVE -eq 1 && $DRY_RUN -eq 0 ]]; then
+    ask '戻したら Enter キーを押してください。控えがなく、新しい値に置き換えてよいときは new、ここで止めるときは s と入力してください'
+    case "$REPLY_TEXT" in
+      new) return 0 ;;
+      s | S) ;;
+      *)
+        guard_stable_secrets
+        return
+        ;;
+    esac
+  fi
+  MANUAL_ITEMS+=("secrets-restore|シークレットの保管ファイルを戻す")
+  {
+    printf '\n手作業が残っているので、ここで止まります。戻したら、次のコマンドで続きから実行してください。\n'
     printf '  %s --from secrets\n' "$SETUP_COMMAND"
     printf '控えがなく、置き換えてよいときは、環境変数 RAG_REGENERATE_SECRETS=1 を付けて実行してください。\n'
   } >&2
@@ -92,7 +106,14 @@ ensure_webhook_secret() {
   fi
   local value='disabled'
   if [[ $INTERACTIVE -eq 1 ]]; then
-    note 'Monitor Worker が異常を見つけたときに通知を送る、Webhook の URL を決めます（チャットのサービスが発行する URL など）。'
+    note 'Monitor Worker が異常を見つけたときに通知を送る、Webhook の URL を決めます。'
+    note 'メールで受け取るときは、あとの alert-email の手順で宛先を決めます。両方を使うこともできます。'
+    note 'Slack で受け取るときは、次の操作で URL を作れます。'
+    note '  1. https://api.slack.com/apps を開き、Create New App でアプリを作ります。'
+    note '  2. アプリの設定の Incoming Webhooks で、Activate Incoming Webhooks を on にします。'
+    note '  3. Add New Webhook to Workspace を選び、通知を受け取るチャンネルを選んで許可します。'
+    note '  4. https://hooks.slack.com/services/ で始まる Webhook URL をコピーします。'
+    note '  詳しい手順: https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/'
     note 'URL を知っている人は誰でも通知を送れるので、シークレットとして保管します。入力した文字は、画面に表示されません。'
     while true; do
       ask_hidden 'Webhook の URL（使わないときは、何も入力せずに Enter キーを押してください）'
@@ -166,7 +187,7 @@ step_secrets() {
     chmod 700 "$STATE_DIR"
     chmod 600 "$SECRETS_FILE"
     note "シークレットの保管ファイル: $SECRETS_FILE"
-    note '構築が済んだら、このファイルをパスワード管理ツールに移してください。なくしたときに起きることは、最後のまとめに書きます。'
+    note '構築が済んだら、このファイルをパスワード管理ツールなどに控えてください。なくしたときに起きることは、最後のまとめに書きます。'
   fi
 }
 
@@ -174,49 +195,108 @@ step_secrets() {
 # alert-email: 監視の通知メールを送れるようにする（メールを使うときだけ）
 # ------------------------------------------------------------
 
+valid_email() {
+  [[ "$1" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]]
+}
+
+# 通知をメールで受け取るかどうかと、宛先と送信元を尋ねます。使わないという答えは記録し、次の実行では尋ねません。
+ask_alert_email() {
+  local to from="rag-monitor@$ZONE"
+  note 'Monitor Worker が異常を見つけたときの通知を、メールでも受け取れます。'
+  while true; do
+    ask '通知を受け取るメールアドレス（使わないときは、何も入力せずに Enter キーを押してください）'
+    if [[ -z "$REPLY_TEXT" ]] || valid_email "$REPLY_TEXT"; then break; fi
+    note 'メールアドレスを入力してください。'
+  done
+  if [[ -z "$REPLY_TEXT" ]]; then
+    state_set choice.alertEmail off
+    return 0
+  fi
+  to="$REPLY_TEXT"
+  note "送信元のアドレスを決めます。このあとで、送信元のドメインをスクリプトが Cloudflare Email Service に登録し、必要な DNS レコードを足します。"
+  note "ほかのサービスからも $ZONE のアドレスでメールを送っているときは、mail.$ZONE のように、別のサブドメインのアドレスにしてください。"
+  note 'DMARC のレコード（_dmarc）がまだないドメインには、認証に失敗したメールを拒否する設定が足されるためです。'
+  note '  出典: https://developers.cloudflare.com/email-service/configuration/domains/'
+  while true; do
+    ask '送信元のアドレス' "$from"
+    if valid_email "$REPLY_TEXT" && domain_in_zone "${REPLY_TEXT##*@}"; then break; fi
+    note "$ZONE か、そのサブドメインのアドレスを入力してください。"
+  done
+  save_setting RAG_ALERT_EMAIL_TO "$to"
+  save_setting RAG_ALERT_EMAIL_FROM "$REPLY_TEXT"
+  load_stack
+}
+
+domain_in_zone() {
+  [[ "$1" == "$ZONE" || "$1" == *".$ZONE" ]]
+}
+
+# sending_domain_is_ready: 送信元のドメインが、Email Service に登録されているかどうかを返します。
+SENDING_DOMAIN=''
+sending_domain_is_ready() {
+  cf_read email-sending subdomains list --zone "$(zone_ref)" || return 1
+  json_true "$CF_OUT" "rows.some(row => row.name === $(js_string "$SENDING_DOMAIN") && row.enabled !== false)"
+}
+
+# 送信元のドメインを Email Service に登録します。できなければ 0 以外を返します。
+register_sending_domain() {
+  if can_lookup && sending_domain_is_ready; then
+    kept "通知メールの送信元のドメイン $SENDING_DOMAIN"
+    return 0
+  fi
+  domain_in_zone "$SENDING_DOMAIN" || return 1
+  if ! cf_try_change email-sending subdomains create --zone "$(zone_ref)" --name "$SENDING_DOMAIN"; then
+    show_cf_failure email-sending subdomains create --zone "$(zone_ref)" --name "$SENDING_DOMAIN"
+    return 1
+  fi
+  changed "通知メールの送信元のドメイン $SENDING_DOMAIN（Email Service に登録）"
+  note 'DNS レコードが反映されるまで、通常は 5 分から 15 分、長いときは 24 時間かかります。それまでは、通知メールを送れないことがあります。'
+}
+
+# 宛先のアドレスを、確認済みにするためのメールを送ります。確認しなくても通知は送れるので、失敗しても止まりません。
+register_destination() {
+  can_lookup || return 0
+  if ! cf_read email-routing addresses list --per-page 50; then
+    note '宛先のアドレスが確認済みかどうかは、確かめられませんでした。確認済みでなくても、Workers Paid では通知を送れます。'
+    return 0
+  fi
+  local found
+  found="$(json_query "$CF_OUT" "rows.find(row => row.email === $(js_string "$ALERT_EMAIL_TO"))")"
+  if [[ -n "$found" ]] && json_true "$found" 'd.verified'; then
+    kept "通知メールの宛先 $ALERT_EMAIL_TO（確認済み）"
+    return 0
+  fi
+  if [[ -z "$found" ]] && cf_try_change email-routing addresses create --email "$ALERT_EMAIL_TO"; then
+    changed "通知メールの宛先 $ALERT_EMAIL_TO（確認のメールを送信）"
+  fi
+  note "$ALERT_EMAIL_TO に届いた確認のメールで「Verify email address」を選ぶと、確認済みになります。この操作は、省いてもかまいません。"
+  note '確認済みの宛先への送信は無料です。確認済みでない宛先へは、月 3,000 通までが Workers Paid の料金に含まれ、超えると 1,000 通ごとに 0.35 USD かかります。'
+  note '  料金の出典: https://developers.cloudflare.com/email-service/platform/pricing/'
+}
+
 step_alert_email() {
+  if [[ -z "$ALERT_EMAIL_TO$ALERT_EMAIL_FROM" && $INTERACTIVE -eq 1 && $DRY_RUN -eq 0 && "$(state_get choice.alertEmail)" != off ]]; then ask_alert_email; fi
   if [[ -z "$ALERT_EMAIL_TO" || -z "$ALERT_EMAIL_FROM" ]]; then
     note 'メールでの通知は使いません（RAG_ALERT_EMAIL_TO と RAG_ALERT_EMAIL_FROM が空です）。'
     note '監視の通知は、Webhook を設定していれば Webhook に送られます。設定していなければ、ログにだけ残ります。'
+    note "メールを使うときは、$ENV_FILE に 2 つのアドレスを書いてから、もう一度実行してください。"
     return 0
   fi
 
-  local domain="${ALERT_EMAIL_FROM##*@}"
-  manual_step alert-email later '' '監視の通知メールを送れるようにする' \
-    "Monitor Worker が異常を見つけたときに、$ALERT_EMAIL_TO へメールを送れるようにします。
-Worker からのメールの送信には、Cloudflare Email Service（Email Sending。ベータ版）を使います。
-Monitor Worker は、送信元を $ALERT_EMAIL_FROM、宛先を $ALERT_EMAIL_TO だけに限って送信します。" \
-    '送信元のドメインの登録は、ダッシュボードの画面の指示に従って進める操作です。
-宛先のアドレスの確認では、届いたメールの中のリンクを、受け取った本人が選びます。
-どちらも、スクリプトが代わりに行うことはできません。' \
-    'Cloudflare のダッシュボード: https://dash.cloudflare.com/
-  メニューの Compute > Email Service を開きます。' \
-    "1. 送信元のドメインを Email Service に登録します。
-   Compute > Email Service を開き、$domain を登録します。画面の指示に従ってください。
-   送信元のアドレスは、Email Service に登録したドメインのアドレスでなければなりません。
-   詳しい手順: https://developers.cloudflare.com/email-service/configuration/send-bindings/
-2. 宛先のアドレスを確認済みにします。この操作は、省いてもかまいません。
-   確認済みの宛先への送信は、無料です。
-   Workers Paid では、確認済みでない宛先にも送れます。月 3,000 通までは料金に含まれ、超えると 1,000 通ごとに 0.35 USD かかります。
-   Compute > Email Service > Email Routing > Destination Addresses で、$ALERT_EMAIL_TO を追加します。
-   届いたメールの「Verify email address」を選ぶと、確認済みになります。
-   詳しい手順: https://developers.cloudflare.com/email-service/configuration/destination-addresses/
-   料金: https://developers.cloudflare.com/email-service/platform/pricing/
-3. production.env に 2 つのアドレスを書き、Monitor Worker をデプロイし直します。
-   2 つのアドレスは、すでに設定されています。このあとの deploy の手順で、Monitor Worker に反映されます。
-   あとでアドレスを変えたときは、次のコマンドを実行します。
-     $SETUP_COMMAND --step deploy" \
-    '送信元のドメインの登録は、スクリプトから確かめられません。済ませたことを、スクリプトに伝えてください。
-1 と 2 が済む前にデプロイすると、Monitor Worker のデプロイか、メールの送信が失敗することがあります。'
-
-  # 宛先のアドレスが確認済みかどうかを調べます。応答の形は確かめられていないので、分からないときは分からないと伝えます。
-  if can_lookup && cf_read email-routing addresses list --verified true; then
-    if json_true "$CF_OUT" "rows.some(row => row.email === $(js_string "$ALERT_EMAIL_TO"))"; then
-      note "宛先のアドレス $ALERT_EMAIL_TO は、確認済みです。"
-    else
-      note "宛先のアドレス $ALERT_EMAIL_TO は、確認済みのアドレスの一覧に見つかりませんでした。"
-    fi
-  else
-    note '宛先のアドレスが確認済みかどうかは、確かめられませんでした。'
+  resolve_zone_id
+  SENDING_DOMAIN="${ALERT_EMAIL_FROM##*@}"
+  if ! manual_is_done alert-email && ! register_sending_domain; then
+    manual_step alert-email later '?sending_domain_is_ready' '監視の通知メールの送信元を登録する' \
+      "Monitor Worker が異常を見つけたときに、$ALERT_EMAIL_FROM から $ALERT_EMAIL_TO へメールを送れるようにします。
+Worker からのメールの送信には、Cloudflare Email Service（Email Sending）を使います。" \
+      "スクリプトは、送信元のドメイン $SENDING_DOMAIN を cf コマンドで登録できませんでした。
+ゾーン $ZONE の外のドメインか、Cloudflare が受け付けなかった（上のエラー）ためです。" \
+      'https://dash.cloudflare.com/?to=/:account/email-service/sending' \
+      "1. 上のページで Onboard Domain を選びます。
+2. $SENDING_DOMAIN を選び、画面の案内に従って DNS レコードを足します。
+  詳しい手順: https://developers.cloudflare.com/email-service/configuration/domains/" \
+      'スクリプトが cf email-sending subdomains list で、登録を確かめます。ゾーンの外のドメインは確かめられません。'
   fi
+  register_destination
+  note '2 つのアドレスは、このあとの deploy の手順で Monitor Worker に反映されます。'
 }

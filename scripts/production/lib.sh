@@ -14,14 +14,28 @@
 
 # bash 4.4 以上で実行されているかを、最初に確かめます。この確認だけは、古い bash でも読める書き方にしています。
 # macOS に付属する bash は 3.2 で、このスクリプトが使う連想配列と inherit_errexit を扱えません。
-if [ -z "${BASH_VERSINFO+set}" ] || [ "${BASH_VERSINFO[0]}" -lt 4 ] || { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${BASH_VERSINFO[1]}" -lt 4 ]; }; then
-  {
-    printf 'エラー: このスクリプトは、bash 4.4 以上で実行してください。今の bash は %s です。\n' "${BASH_VERSION:-不明}"
-    printf '  macOS に付属する bash（3.2）では動きません。Homebrew を使っているときは、次のコマンドで新しい bash を入れられます。\n'
-    printf '    brew install bash\n'
-    printf '  入れたあとに bash --version でバージョンを確かめてから、もう一度実行してください。\n'
-  } >&2
-  exit 1
+# 古いときは、入っている新しい bash を探し、同じ引数で実行し直します。なければ、端末では入れるところまで進めます。
+BASH_IS_NEW='[ "${BASH_VERSINFO[0]}" -gt 4 ] || { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${BASH_VERSINFO[1]}" -ge 4 ]; }'
+if [ -z "${BASH_VERSINFO+set}" ] || ! eval "$BASH_IS_NEW"; then
+  while :; do
+    for new_bash in "$(command -v bash || :)" /opt/homebrew/bin/bash /usr/local/bin/bash /home/linuxbrew/.linuxbrew/bin/bash; do
+      if [ -x "$new_bash" ] && "$new_bash" -c "$BASH_IS_NEW" 2>/dev/null; then exec "$new_bash" "$0" ${1+"$@"}; fi
+    done
+    printf 'このスクリプトは、bash 4.4 以上で動きます。今の bash は %s です。\n' "${BASH_VERSION:-不明}" >&2
+    if [ ! -t 0 ]; then
+      printf 'エラー: 新しい bash を入れてから、もう一度実行してください。Homebrew では、brew install bash で入れられます。\n' >&2
+      exit 1
+    fi
+    if command -v brew >/dev/null 2>&1; then
+      printf '新しい bash を入れるために、brew install bash を実行します。Enter キーを押してください（やめるときは Ctrl+C）: ' >&2
+      read -r reply || exit 1
+      brew install bash || printf 'brew install bash が失敗しました。上のエラーを確かめてください。\n' >&2
+    else
+      printf 'macOS では、https://brew.sh/ の手順で Homebrew を入れてから、別の端末で brew install bash を実行してください。\n' >&2
+      printf '入れ終わったら Enter キーを押してください。続きから進みます（やめるときは Ctrl+C）: ' >&2
+      read -r reply || exit 1
+    fi
+  done
 fi
 shopt -s inherit_errexit
 
@@ -146,11 +160,17 @@ trim() {
   printf '%s' "$text"
 }
 
+# 入力が閉じられたとき（Ctrl+D）に止まります。同じ質問を繰り返し続けないようにするためです。
+input_closed() {
+  printf '\n' >&2
+  die '入力が閉じられたので、ここで止まります。'
+}
+
 # ask <質問> [既定値]: 答えを REPLY_TEXT に入れます。何も入力しなければ、既定値になります。
 ask() {
   local question="$1" default="${2:-}" answer=''
   if [[ -n "$default" ]]; then printf '%s [%s]: ' "$question" "$default"; else printf '%s: ' "$question"; fi
-  IFS= read -r answer || answer=''
+  IFS= read -r answer || [[ -n "$answer" ]] || input_closed
   answer="$(trim "$answer")"
   REPLY_TEXT="${answer:-$default}"
 }
@@ -159,18 +179,92 @@ ask() {
 ask_hidden() {
   local answer=''
   printf '%s: ' "$1"
-  IFS= read -r -s answer || answer=''
+  IFS= read -r -s answer || [[ -n "$answer" ]] || input_closed
   printf '\n'
   REPLY_TEXT="$answer"
 }
 
-# confirm <質問>: スクリプトが行う操作を、実行してよいか確かめます。
+# confirm <質問> [y|n]: スクリプトが行う操作を、実行してよいか確かめます。2 番目の引数は、Enter だけを押したときの答えです。
 #   --yes を指定したときは「はい」として進みます。端末でないときは「いいえ」として進みます。
 confirm() {
   if [[ $ASSUME_YES -eq 1 ]]; then return 0; fi
   if [[ $INTERACTIVE -ne 1 ]]; then return 1; fi
-  ask "$1 (y/n)" 'n'
+  ask_yes_no "$@"
+}
+
+# ask_yes_no <質問> [y|n]: 利用者にしか答えられないことを尋ねます。--yes を指定していても尋ねます。
+ask_yes_no() {
+  ask "$1 (y/n)" "${2:-n}"
   [[ "$REPLY_TEXT" == y || "$REPLY_TEXT" == Y || "$REPLY_TEXT" == yes ]]
+}
+
+# ask_retry: 失敗した操作を、利用者が原因を直してからもう一度試すかどうかを尋ねます。端末でなければ 0 以外を返します。
+#   $(...) の中からも呼ばれるので、質問はエラー出力に表示します。
+ask_retry() {
+  [[ $INTERACTIVE -eq 1 ]] || return 1
+  local answer=''
+  printf '原因を直したら、Enter キーを押してください。もう一度試します（ここで止めるときは s と入力して Enter）: ' >&2
+  IFS= read -r answer || return 1
+  [[ "$answer" != s && "$answer" != S ]]
+}
+
+# wait_for_enter <質問>: Enter キーが押されるのを、POLL_SECONDS 秒だけ待ちます。
+#   結果を WAIT_RESULT に入れます。entered は Enter、later は s、timeout は時間切れです。
+#   時間切れのたびに呼び出す側が今の状態を確かめるので、反映を待つあいだ、利用者は何度も Enter キーを押さずに済みます。
+POLL_SECONDS="${RAG_POLL_SECONDS:-30}"
+WAIT_RESULT=''
+wait_for_enter() {
+  local answer='' status=0
+  IFS= read -r -t "$POLL_SECONDS" answer || status=$?
+  if [[ $status -gt 128 ]]; then
+    WAIT_RESULT=timeout
+  elif [[ $status -ne 0 && -z "$answer" ]]; then
+    input_closed
+  elif [[ "$answer" == s || "$answer" == S ]]; then
+    WAIT_RESULT=later
+  else
+    WAIT_RESULT=entered
+  fi
+}
+
+# ------------------------------------------------------------
+# 必要なコマンド
+# ------------------------------------------------------------
+
+# ensure_tool <表示名> <確かめる関数> <Homebrew での名前> <入手先> <使いみち>
+#   コマンドがなければ、入れ方を表示します。端末では、入れ終わるのを待って先へ進みます。端末でなければ止まります。
+ensure_tool() {
+  local label="$1" check="$2" package="$3" page="$4" purpose="$5"
+  while ! "$check"; do
+    if [[ $INTERACTIVE -ne 1 ]]; then
+      die "$label が見つからないか、バージョンが古いです。" "$purpose" "入れてから、もう一度実行してください。入手先: $page"
+    fi
+    say ''
+    say "$label が必要です。見つからないか、バージョンが古いです。"
+    note "$purpose"
+    if command -v brew >/dev/null 2>&1 && confirm "Homebrew で入れますか（brew install $package）" y; then
+      brew install "$package" || note 'brew install が失敗しました。上のエラーを確かめてください。'
+      hash -r
+      if "$check"; then break; fi
+    fi
+    note "次のページの手順で入れてください: $page"
+    ask '入れ終わったら Enter キーを押してください。続きから進みます（やめるときは Ctrl+C）'
+    hash -r
+  done
+}
+
+node_is_ready() {
+  command -v node >/dev/null 2>&1 &&
+    node -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit(major > 22 || (major === 22 && minor >= 18) ? 0 : 1)' 2>/dev/null
+}
+openssl_is_ready() { command -v openssl >/dev/null 2>&1; }
+curl_is_ready() { command -v "$CURL_BIN" >/dev/null 2>&1; }
+git_is_ready() { git --version >/dev/null 2>&1; }
+
+ensure_tools() {
+  ensure_tool 'Node.js 22.18 以上' node_is_ready node https://nodejs.org/ 'このスクリプトは、TypeScript のファイルを Node.js でそのまま読み込みます。'
+  ensure_tool openssl openssl_is_ready openssl https://openssl-library.org/source/ 'クライアント証明書の鍵と、証明書の署名要求を作るために使います。'
+  ensure_tool curl curl_is_ready curl https://curl.se/download.html 'デプロイしたあとに、認可サーバーと API の応答を確かめるために使います。'
 }
 
 # ------------------------------------------------------------
@@ -323,26 +417,27 @@ cf_read() {
   fi
 }
 
-# cf_must_read <引数>...: 今の状態を問い合わせます。失敗したら、エラーを表示して止まります。
+# cf_must_read <引数>...: 今の状態を問い合わせます。失敗したら、端末ではもう一度試すかを尋ね、端末でなければ止まります。
 cf_must_read() {
-  if ! cf_read "$@"; then
+  until cf_read "$@"; do
     show_cf_failure "$@"
-    exit 1
-  fi
+    ask_retry || exit 1
+  done
 }
 
 # cf_change <引数>...: Cloudflare の設定を変えるコマンドを実行します。
-#   --dry-run のときは、コマンドを表示するだけで実行しません。失敗したら、エラーを表示して止まります。
+#   --dry-run のときは、コマンドを表示するだけで実行しません。
+#   失敗したら、端末ではもう一度試すかを尋ね、端末でなければ止まります。
 cf_change() {
   if [[ $DRY_RUN -eq 1 ]]; then
     note "--dry-run なので実行しません: cf $(quote_args "$@")"
     CF_OUT=''
     return 0
   fi
-  if ! cf_exec "$REPO_ROOT" "$@"; then
+  until cf_exec "$REPO_ROOT" "$@"; do
     show_cf_failure "$@"
-    exit 1
-  fi
+    ask_retry || exit 1
+  done
 }
 
 # cf_try_change <引数>...: cf_change と同じですが、失敗しても止まらずに 0 以外を返します。
@@ -492,23 +587,30 @@ manual_mark_done() {
 # manual_step <ID> <blocking|later> <確かめる関数> <見出し> <目的> <理由> <ページ> <操作> <確認>
 #
 #   確かめる関数を渡したときは、その関数が 0 を返すまで「済んでいない」と扱います。
+#   関数の名前の前に ? を付けると、済んでいても確かめられないことがある手作業として扱います。
 #   確かめる関数が空のときは、スクリプトから確かめられない手作業です。
-#   端末では「済みました」という答えを、端末でなければ --done <ID> の指定を、済んだ記録にします。
+#   あとの 2 つでは、端末では「済みました」という答えを、端末でなければ --done <ID> の指定を、済んだ記録にします。
 #
+#   端末では、済むまで待ってから先へ進みます。待つあいだも、確かめる関数を一定の間隔で呼び、済んだら自動で進みます。
 #   blocking は、済むまで先へ進めない手作業です。端末でなければ、その場で終了コード 3 で止まります。
 #   later は、あとで行ってもよい手作業です。残っていることを記録して先へ進み、最後に終了コード 3 で終わります。
 #   結果は MANUAL_RESULT（done か pending）に入ります。
 MANUAL_RESULT=''
+MANUAL_ENTERED=0   # 利用者が Enter キーを押したあとの確認では 1 になります
 manual_step() {
-  local id="$1" kind="$2" check="$3" title="$4"
+  local id="$1" kind="$2" check="$3" title="$4" uncertain=0
   shift 3
+  if [[ "$check" == '?'* ]]; then
+    uncertain=1
+    check="${check#'?'}"
+  fi
   MANUAL_RESULT=done
-  if [[ -n "$check" ]]; then
-    if can_lookup && "$check"; then return 0; fi
-  elif manual_is_done "$id"; then
+  MANUAL_ENTERED=0
+  if [[ -z "$check" || $uncertain -eq 1 ]] && manual_is_done "$id"; then
     kept "$title（済んだと記録されています）"
     return 0
   fi
+  if [[ -n "$check" ]] && can_lookup && "$check"; then return 0; fi
 
   manual_guide "$@"
 
@@ -518,40 +620,70 @@ manual_step() {
     return 0
   fi
 
-  if [[ $INTERACTIVE -eq 1 ]]; then
-    while true; do
-      ask '操作が済んだら Enter キーを押してください。あとで行うときは s と入力して Enter キーを押してください'
-      if [[ "$REPLY_TEXT" == s || "$REPLY_TEXT" == S ]]; then break; fi
-      if [[ -z "$check" ]]; then
+  if [[ $INTERACTIVE -eq 1 ]] && wait_for_manual "$id" "$check" "$uncertain" "$title"; then return 0; fi
+
+  MANUAL_RESULT=pending
+  MANUAL_ITEMS+=("$id|$title")
+  if [[ "$kind" == blocking ]]; then stop_for_manual "$id" "$title" "$check" "$uncertain"; fi
+  return 0
+}
+
+# 端末で、手作業が済むまで待ちます。利用者があとで行うと答えたときは、0 以外を返します。
+wait_for_manual() {
+  local id="$1" check="$2" uncertain="$3" title="$4" prompt='操作が済んだら Enter キーを押してください（あとで行うときは s と入力して Enter）: '
+  if [[ -n "$check" ]]; then note "Enter キーを押さなくても、${POLL_SECONDS} 秒ごとに確かめます。済んだことを確かめられると、自動で先へ進みます。"; fi
+  printf '%s' "$prompt"
+  while true; do
+    if [[ -z "$check" ]]; then
+      IFS= read -r REPLY_TEXT || [[ -n "$REPLY_TEXT" ]] || input_closed
+      if [[ "$REPLY_TEXT" == s || "$REPLY_TEXT" == S ]]; then return 1; fi
+      manual_mark_done "$id"
+      changed "$title（済んだと記録しました）"
+      return 0
+    fi
+    wait_for_enter
+    case "$WAIT_RESULT" in
+      later) return 1 ;;
+      timeout)
+        MANUAL_ENTERED=0
+        if "$check"; then
+          printf '\n'
+          changed "$title（確かめました）"
+          return 0
+        fi
+        continue
+        ;;
+    esac
+    MANUAL_ENTERED=1
+    if "$check"; then
+      changed "$title（確かめました）"
+      return 0
+    fi
+    if [[ $uncertain -eq 1 ]]; then
+      note 'Cloudflare に問い合わせましたが、済んだことを確かめられませんでした。'
+      if ask_yes_no '操作が済んでいるなら y と入力してください。このまま先へ進みます'; then
         manual_mark_done "$id"
         changed "$title（済んだと記録しました）"
         return 0
       fi
-      if "$check"; then
-        changed "$title（確かめました）"
-        return 0
-      fi
-      note 'まだ確かめられません。反映に時間がかかる設定もあります。少し待ってから、もう一度 Enter キーを押してください。'
-    done
-  fi
-
-  MANUAL_RESULT=pending
-  MANUAL_ITEMS+=("$id|$title")
-  if [[ "$kind" == blocking ]]; then stop_for_manual "$id" "$title" "$check"; fi
-  return 0
+    else
+      note 'まだ確かめられません。反映に時間がかかる設定もあります。このまま待つか、操作を見直してから Enter キーを押してください。'
+    fi
+    printf '%s' "$prompt"
+  done
 }
 
 # 済むまで先へ進めない手作業が残っているときに、続きから実行する方法を表示して、終了コード 3 で止まります。
 stop_for_manual() {
-  local id="$1" title="$2" check="$3"
+  local id="$1" title="$2" check="$3" uncertain="${4:-0}"
   {
     printf '\n手作業が残っているので、ここで止まります: %s\n' "$title"
     printf '上の案内の操作を済ませてから、次のコマンドで続きから実行してください。\n'
-    if [[ -n "$check" ]]; then
+    if [[ -n "$check" && $uncertain -eq 0 ]]; then
       printf '  %s --from %s\n' "$SETUP_COMMAND" "$CURRENT_STEP"
     else
       printf '  %s --done %s --from %s\n' "$SETUP_COMMAND" "$id" "$CURRENT_STEP"
-      printf 'この手作業は、スクリプトから確かめられません。--done %s は、操作を済ませたことをスクリプトに伝える指定です。\n' "$id"
+      printf 'この手作業は、済んでいてもスクリプトから確かめられないことがあります。--done %s は、操作を済ませたことをスクリプトに伝える指定です。\n' "$id"
     fi
   } >&2
   exit 3

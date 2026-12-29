@@ -13,8 +13,8 @@ beforeEach(async () => {
 
 const config: ProbeConfig = {
   issuer: 'https://auth.example.com',
-  apiUrl: 'https://api.example.com/rag',
-  apiAudience: 'https://api.example.com',
+  apiUrl: 'https://rag-api.example.com/rag',
+  apiAudience: 'https://rag-api.example.com',
   clientId: 'rag-monitor',
   clientSecret: 'probe-secret',
   query: '導入の手順を教えてください。',

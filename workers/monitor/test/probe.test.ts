@@ -4,8 +4,8 @@ import { formEncode, runProbe, type ProbeConfig, type ProbeMode } from '../src/p
 
 const config: ProbeConfig = {
   issuer: 'https://auth.example.com',
-  apiUrl: 'https://api.example.com/rag',
-  apiAudience: 'https://api.example.com',
+  apiUrl: 'https://rag-api.example.com/rag',
+  apiAudience: 'https://rag-api.example.com',
   clientId: 'rag-monitor',
   clientSecret: 's3cret/+ value:1',
   query: '導入の手順を教えてください。',
@@ -90,7 +90,7 @@ describe('JSON の応答での試験', () => {
     expect(Object.fromEntries(new URLSearchParams(token.init.body as string))).toEqual({
       grant_type: 'client_credentials',
       scope: 'rag:query rag:docs',
-      audience: 'https://api.example.com',
+      audience: 'https://rag-api.example.com',
     })
 
     // クライアント ID とシークレットは、フォームの形に符号化してから Basic 認証で送る。

@@ -109,6 +109,18 @@ valid_redirect_uris() {
   return 0
 }
 
+# ブラウザーで動くアプリから直接呼ぶかどうかを尋ね、呼ぶときは、アプリのオリジンを RAG_CORS_ORIGINS に書きます。
+ask_cors_origins() {
+  local origins
+  origins="$(node -e '
+const origins = process.argv[1].split(",").map(uri => uri.trim()).filter(uri => /^https?:/.test(uri)).map(uri => new URL(uri).origin)
+process.stdout.write([...new Set(origins)].join(","))' "$1")"
+  [[ -n "$origins" ]] || return 0
+  note 'ブラウザーの中の JavaScript から認可サーバーと API を呼ぶアプリでは、アプリのオリジンからの呼び出しを許可します。'
+  note 'アプリのサーバーが代わりに呼ぶときは、許可は要りません。'
+  if ask_yes_no "$origins からの呼び出しを許可しますか"; then save_setting RAG_CORS_ORIGINS "$origins"; fi
+}
+
 # 最初の利用者のパスワードを USER_PASSWORD に入れます。決まらなければ空のままにします。
 USER_PASSWORD=''
 PASSWORD_MIN_LENGTH=12
@@ -167,6 +179,7 @@ step_register() {
     if [[ -n "$REPLY_TEXT" ]]; then
       uris="$REPLY_TEXT"
       save_setting RAG_APP_REDIRECT_URIS "$uris"
+      if [[ -z "$(setting RAG_CORS_ORIGINS)" ]]; then ask_cors_origins "$uris"; fi
     fi
   fi
   if [[ -n "$uris" ]]; then
@@ -195,8 +208,11 @@ step_register() {
   user_email="$(setting RAG_FIRST_USER_EMAIL)"
   if [[ -z "$user_id" && $INTERACTIVE -eq 1 && $DRY_RUN -eq 0 ]]; then
     note 'ログインできる最初の利用者を登録します。ログインの画面では、ここで決める ID とパスワードを入力します。'
+    # アプリを登録するなら、ログインする利用者が必要です。何も入力しなければ admin にします。
+    local question='利用者の ID（あとで登録するときは、何も入力せずに Enter キーを押してください）' default_id=''
+    if [[ -n "$uris" ]]; then question='利用者の ID' default_id=admin; fi
     while true; do
-      ask '利用者の ID（あとで登録するときは、何も入力せずに Enter キーを押してください）'
+      ask "$question" "$default_id"
       if [[ -z "$REPLY_TEXT" || "$REPLY_TEXT" =~ ^[A-Za-z0-9._@+-]{3,64}$ ]]; then break; fi
       note '英字、数字、. _ @ + - を使って、3 文字から 64 文字で入力してください。'
     done
@@ -359,12 +375,31 @@ confirm_rules() {
   fi
 }
 
+# この構成のカスタムルールを足しても、Free プランの上限に収まるかどうかを返します。
+custom_rules_fit() {
+  plan_rules custom "$CUSTOM_PHASE"
+  json_true "$RULES_PLAN" "d.total <= $FREE_CUSTOM_RULES"
+}
+
 step_waf() {
   resolve_zone_id
   local total others
   plan_rules custom "$CUSTOM_PHASE"
   json_assign "$RULES_PLAN" total=d.total others=d.others
 
+  if [[ "$total" -gt $FREE_CUSTOM_RULES && $INTERACTIVE -eq 1 && $DRY_RUN -eq 0 ]]; then
+    manual_step waf-room blocking custom_rules_fit 'カスタムルールを置けるように、今のルールを整理する' \
+      '認可サーバーと API に関係のないリクエストを、Worker に届く前に拒否するルールを置きます。' \
+      "ゾーン $ZONE には、ほかのカスタムルールが ${others} 件あります。この構成のルールを足すと ${total} 件になります。
+Free プランのゾーンに置けるカスタムルールは、${FREE_CUSTOM_RULES} 件までです（https://developers.cloudflare.com/waf/custom-rules/）。
+今のルールを消してよいかどうかは、スクリプトでは決められません。" \
+      'https://dash.cloudflare.com/?to=/:account/:zone/security/waf/custom-rules' \
+      "1. 上のページで、今のカスタムルールを確かめます。
+2. 使っていないルールを消して、この構成のルールが入る空きを作ります。
+空きを作れないときは、ここで止めて、専用のドメインを RAG_ZONE に設定してから、はじめから実行してください。" \
+      'スクリプトが、この構成のルールを足しても上限に収まることを確かめます。'
+    json_assign "$RULES_PLAN" total=d.total others=d.others
+  fi
   if [[ "$total" -gt $FREE_CUSTOM_RULES ]]; then
     die "ゾーン $ZONE には、ほかのカスタムルールが ${others} 件あります。この構成のルールを足すと ${total} 件になります。" \
       "Free プランのゾーンに置けるカスタムルールは、${FREE_CUSTOM_RULES} 件までです（https://developers.cloudflare.com/waf/custom-rules/）。" \
@@ -384,10 +419,10 @@ step_waf() {
   fi
 }
 
-# この構成のレート制限ルールが、ゾーンにあるかどうかを返します。
-rate_limit_rule_exists() {
+# この構成のレート制限ルールがあるか、置く空きがあるかを返します。
+rate_limit_rule_fits() {
   plan_rules ratelimit "$RATE_LIMIT_PHASE"
-  json_true "$RULES_PLAN" 'd.create.length === 0'
+  json_true "$RULES_PLAN" "d.create.length === 0 || d.others < $FREE_RATE_LIMIT_RULES"
 }
 
 step_rate_limit() {
@@ -397,7 +432,7 @@ step_rate_limit() {
   json_assign "$RULES_PLAN" others=d.others creates=d.create.length
 
   if [[ "$creates" != 0 && "$others" -ge $FREE_RATE_LIMIT_RULES ]]; then
-    manual_step rate-limit later rate_limit_rule_exists 'レート制限ルールを置けるように、今のルールを整理する' \
+    manual_step rate-limit later rate_limit_rule_fits 'レート制限ルールを置けるように、今のルールを整理する' \
       "同じ IP アドレスからの大量のリクエストを、Worker に届く前に減らすルールを置きます。
 対象は /login、/token、/rag の 3 つのパスで、10 秒に 50 回を超えると 10 秒のあいだ拒否します。" \
       "ゾーン $ZONE には、すでに別のレート制限ルールが ${others} 件あります。
@@ -406,9 +441,9 @@ Free プランのゾーンに置けるレート制限ルールは ${FREE_RATE_LI
       'https://dash.cloudflare.com/?to=/:account/:zone/security/waf/rate-limiting-rules' \
       "1. 上のページで、今のレート制限ルールを確かめます。
 2. 使っていないルールなら、消します。使っているルールなら、この構成のために専用のゾーンを用意するか、ゾーンのプランを上げます。
-3. 次のコマンドで、この手順をもう一度実行します。
+あとで整理したときは、次のコマンドでルールを置けます。
      $SETUP_COMMAND --step rate-limit" \
-      'スクリプトが、この構成のレート制限ルールがゾーンにあることを確かめます。'
+      'スクリプトが、ルールを置く空きがあることを確かめ、続けてルールを置きます。'
     if [[ "$MANUAL_RESULT" != done ]]; then return 0; fi
     plan_rules ratelimit "$RATE_LIMIT_PHASE"
   fi

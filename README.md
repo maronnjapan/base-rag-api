@@ -10,7 +10,8 @@
 | 本番用の構成。認証、予算の管理、監査記録、監視を加えた 5 つの Worker | `workers/`、`scripts/production/` | [本番構成の資料](./docs/README.md#本番構成) |
 
 本番用の構成は、Cloudflare のゾーン Free と Workers Paid で運用します。
-`scripts/production/setup.sh` を実行すると、リソースの作成から Worker のデプロイまでが順に進みます。
+端末で `bash scripts/production/setup.sh` を 1 回実行すると、リソースの作成から Worker のデプロイ、公開した URL の確認までが順に進みます。
+値の入力や手での操作が必要な所では、スクリプトが案内を表示し、済むのを待ってから続きへ進みます。
 構成を決めた理由は [01　本番構成と、その構成にした理由](./docs/本番構成/01_構成と選んだ理由.md)、構築の手順は [02　構築の手順](./docs/本番構成/02_構築の手順.md)、公開したあとの操作は [03　運用の操作](./docs/本番構成/03_運用の操作.md) にあります。
 もとにした設計は、[00　まず読む図解 PDF（全 13 ページ）](./docs/Cloudflare本番設計/00_まず読む_Cloudflare本番設計.pdf) と [01　全体像と目次](./docs/Cloudflare本番設計/01_全体像と目次.md) で確認できます。
 
@@ -120,12 +121,12 @@ SPEC が Hono のリポジトリを例に使っているので、同梱の設定
 | 必要なもの | 用途と条件 |
 | --- | --- |
 | Node.js 22.18 以降 | 登録のコマンドと Wrangler の実行。登録のコマンドは、TypeScript のファイルを Node.js で直接実行する。Node.js がこの機能を標準で有効にしているのは、22.18 以降である |
-| pnpm | Node.js のパッケージマネージャー。依存パッケージのインストールと、コマンドの実行に使う |
+| pnpm | Node.js のパッケージマネージャー。`pnpm run index` などのコマンドの実行に使う。`setup.sh` だけを実行するときは無くてもよい。無いときは、`setup.sh` が `npx` で取得して、依存パッケージのインストールに使う |
 | Git | このリポジトリと、Hono のリポジトリの取得 |
 | Bash | セットアップのスクリプト `setup.sh` の実行。Windows では、WSL（Windows の中で Linux を動かす機能）か Git Bash（Git for Windows に付属する Bash）を使う |
 | Cloudflare のアカウント | Cloudflare Workers、Vectorize、Workers AI の利用。SPEC §10 は、Workers Paid プラン（Cloudflare Workers の有料プラン）を契約済みであることを前提にしている。無料プランで動くかは確かめていない |
-| Vercel AI Gateway の API キー | Jev の呼び出し |
-| Anthropic の API キー | Claude の呼び出し。回答の文を常に Workers AI の LLM で生成する設定にしたときは要らない |
+| Vercel AI Gateway の API キー | Jev の呼び出し。作り方は、`setup.sh` が入力を求めるときに表示する |
+| Anthropic の API キー | Claude の呼び出し。作り方は、`setup.sh` が入力を求めるときに表示する。回答の文を常に Workers AI の LLM で生成する設定にしたときは要らない |
 
 ## 設定ファイル rag.config.ts の項目
 
@@ -142,6 +143,7 @@ glob では、`*` は `/` を含まない任意の文字列に、`**` は 0 個�
 | --- | --- | --- |
 | `name` | プロジェクト名。Worker の名前と、Vectorize に作る Index の名前の一部になる | `oss` |
 | `root` | 収集元のディレクトリ。絶対パスか、`rag.config.ts` があるディレクトリからの相対パスで書く | `repositories/hono` |
+| `repository` | 収集元のディレクトリにファイルが 1 つも無いときに、`setup.sh` が取得する Git リポジトリの URL。書かなくてもよい | `https://github.com/honojs/hono.git` |
 | `include` | 収集するファイルを表す glob の配列。`root` からの相対パスと照合する | `**/*.{md,mdx,ts,tsx,js,jsx,mts,cts,mjs,cjs}` |
 | `exclude` | 収集しないファイルを表す glob の配列。`include` に一致したファイルも、`exclude` に一致すれば収集しない | `**/{node_modules,dist,build,vendor}/**` と `**/*.min.js` |
 | `indexes` | Index の一覧。キーが Index の名前で、値は、その Index を検索する必要があるかを Jev に判定させる問いの文 | `docs`、`source`、`tests` の 3 つ |
@@ -184,123 +186,122 @@ Worker の名前と、Vectorize に作る Index の名前は、`name` と Index 
   最上位の文は、ほかの文やブロックの中に入っていない文で、import 文、関数宣言、クラス宣言、変数宣言がその例である。
 - それ以外の拡張子のファイルは、区切らずに、文字数だけで 1800 文字以内に分割する。
 
-設定を書き換えたあとは、「セットアップからデプロイまで」の手順 2 以降を、もう一度実行します。
-手順 2 で実行する `setup.sh` は、設定から Wrangler の設定ファイルを作り直し、Vectorize にまだ無い Index を作成します。
+設定を書き換えたあとは、`./setup.sh` をもう一度実行します。
+`setup.sh` は、設定から Wrangler の設定ファイルを作り直し、Vectorize にまだ無い Index を作成し、ファイルを登録し直して、Worker をデプロイし直します。
 `setup.sh` は Index を削除しません。
 このため、設定から消した Index と、Index 名を変える前の Index は、Vectorize に残ります。
 
 ## セットアップからデプロイまで
 
-### 1. 収集元のディレクトリにファイルを置く
-
-同梱の設定のまま試す場合は、このリポジトリを取得し、その中の `repositories/hono` に Hono のリポジトリを取得します。
+### 1. このリポジトリを取得する
 
 ```bash
 git clone https://github.com/maronnjapan/base-rag-api.git
 cd base-rag-api
-git clone https://github.com/honojs/hono.git repositories/hono
 ```
 
-別のディレクトリを収集元のディレクトリにする場合は、Hono のリポジトリを取得する代わりに、「設定ファイル rag.config.ts の項目」の節に従って `rag.config.ts` を書き換えます。
+同梱の設定のまま試す場合は、このまま手順 2 に進みます。
+収集元のディレクトリにする Hono のリポジトリは、`setup.sh` が取得します。
+別のディレクトリを収集元のディレクトリにする場合は、「設定ファイル rag.config.ts の項目」の節に従って `rag.config.ts` を書き換えてから、手順 2 に進みます。
 
-### 2. セットアップを実行する
+### 2. setup.sh を実行する
 
 ```bash
 ./setup.sh
 ```
 
-`setup.sh` は、次の処理を上から順に実行します。
-途中の処理が失敗すると、後続の処理を実行せずに終了します。
+`setup.sh` は、依存パッケージをインストールしてから、次の 8 つの処理を上から順に実行します。
+利用者の操作が必要な所では、値を取得するページと操作を表示し、入力を受け取ってから続きへ進みます。
 
-1. 依存パッケージをインストールする。
-2. Wrangler が Cloudflare にログインしているかを調べ、ログインしていなければ `wrangler login` を実行する。
-   `wrangler login` はブラウザーを開き、Cloudflare のアカウントの操作を Wrangler に許可するかを尋ねる。
-3. `rag.config.ts` を読み、Wrangler の設定ファイル `wrangler.jsonc` を書き出す。
-   `wrangler.jsonc` には、Worker の名前、Worker から Workers AI と Vectorize の各 Index を呼び出すための指定、Worker に渡す設定値が入る。
-   Worker に渡す設定値は、Index の一覧、`llm.mode` の値、2 つの LLM のモデル名である。
-4. 設定にある Index のうち、Vectorize にまだ無いものを作成する。
-   同梱の設定では、`oss-docs`、`oss-source`、`oss-tests` の 3 つを作成する。
-5. `.env` と `.dev.vars` という 2 つのファイルが無ければ、作成する。
-   どちらも、1 行に `変数名=値` を 1 つ書くテキストファイルである。
-   手順 3 で、この 2 つのファイルに値を書く。
+| 順 | 処理 | 利用者の操作 |
+| --- | --- | --- |
+| 1 | Wrangler が Cloudflare にログインしているかを調べ、ログインしていなければ `wrangler login` を実行する。`wrangler login` はブラウザーを開く | 開いたページで、Cloudflare のアカウントの操作を Wrangler に許可する。使えるアカウントが複数あるときは、番号で選ぶ |
+| 2 | 収集元のディレクトリにファイルが無ければ、設定ファイルの `repository` に書いた Git リポジトリの最新のコミットを取得する | `repository` を書いていないときと、取得できなかったときは、ファイルを置くか、Git リポジトリの URL を入力する |
+| 3 | Wrangler の設定ファイル `wrangler.jsonc` を書き出し、設定にある Index のうち、Vectorize にまだ無いものを作成する | なし |
+| 4 | Worker に渡す API キーをそろえ、`.dev.vars` に保存する。入力された API キーは、そのサービスに問い合わせて、受け付けられるかを確かめる | Vercel AI Gateway と Anthropic の API キーを作り、入力する |
+| 5 | ファイルをチャンクに分割し、Workers AI で Embedding する | Wrangler の認証情報で Workers AI を呼び出せないときだけ、Workers AI の API トークンを作り、入力する |
+| 6 | 5 の結果を、Vectorize の各 Index に送る | なし |
+| 7 | `.dev.vars` の API キーと一緒に、Worker をデプロイする | なし |
+| 8 | デプロイした API に質問を 1 件送り、回答が返ることを確かめる | なし |
+
+`wrangler.jsonc` には Worker の名前、Worker から Workers AI と Vectorize の各 Index を呼び出すための指定、Worker に渡す設定値が入ります。
+Worker に渡す設定値は Index の一覧、`llm.mode` の値、2 つの LLM のモデル名です。
+
+5 の Embedding には Workers AI の料金がかかります。
+Embedding に使うモデル `@cf/baai/bge-m3` の料金は、入力 100 万トークン（モデルが文章を数える単位）ごとに 0.012 USD で、アカウントごとに 1 日の無料枠があります（[Workers AI の料金](https://developers.cloudflare.com/workers-ai/platform/pricing/)）。
+Hono のリポジトリでコミット `717dc17`（タグ `v4.13.23`）をチェックアウトした状態で実行すると、チャンクの件数は、`docs` が 96 件、`source` が 2878 件、`tests` が 2289 件になります。
+`setup.sh` は最新のコミットを取得するので、件数はこの例と一致しないことがあります。
+
+すべての処理が終わると、API の URL と、質問を送るコマンドが表示されます。
+デプロイした Worker はチャンクの本文を Vectorize から読み、手元のマシンにあるファイルを読みません。
+このため、手元のマシンを停止していても、Worker は回答の文を返します。
+
+#### もう一度実行したとき
 
 `setup.sh` は、何度実行しても構いません。
-再実行すると、`wrangler.jsonc` は現在の `rag.config.ts` の内容で上書きされます。
-すでにある Index、`.env`、`.dev.vars` は変更されません。
+途中で失敗したときも、原因を直してもう一度実行すると、済んでいる処理の結果を使って続きから進みます。
 
-### 3. `.env` と `.dev.vars` に値を書く
+- 作成済みの Index と、入力済みの API キーは、そのまま使う。
+- `wrangler.jsonc` は、現在の `rag.config.ts` の内容で上書きする。
+- 前回と ID が違うチャンクだけを Embedding する。
+  ID は収集元のディレクトリの名前、ファイルのパス、チャンクの本文の 3 つから計算している。
+- ベクトルは、送る内容が前回と違う Index にだけ送る。
+- 収集元のディレクトリにファイルがあれば、Git リポジトリを取得し直さない。
+  最新のファイルを登録するには、`git -C repositories/hono pull` のように、収集元のディレクトリを更新してから実行する。
 
-この手順で `.env` と `.dev.vars` に書く値は、他人に知らせてはならない値です。
+#### 秘密の値を保存するファイル
+
+`setup.sh` は、他人に知らせてはならない値を、`.env` と `.dev.vars` という 2 つのファイルに保存します。
 以降、これらの値を**秘密の値**と呼びます。
+どちらも 1 行に `変数名=値` を 1 つ書くテキストファイルで、作成した利用者だけが読み書きできます。
+`.gitignore` に書いてあるので、Git には入りません。
 
-`.env` は、手順 4 で実行する登録のコマンドが読むファイルです。
-登録のコマンドは、ここに書いた値を使って Workers AI を呼び出します。
-`setup.sh` が作成した `.env` には、次の 2 つの変数の名前と `=` だけが書いてあるので、`=` の後ろに値を書きます。
+| ファイル | 変数 | 値 |
+| --- | --- | --- |
+| `.env` | `WORKERS_AI_ACCOUNT_ID` | Cloudflare のアカウント ID。`setup.sh` が書き込む |
+| `.env` | `WORKERS_AI_API_TOKEN` | Workers AI を呼び出すための Cloudflare の API トークン。API トークンは、Cloudflare の API を呼び出すときに送る秘密の文字列で、実行できる操作がトークンごとに決まっている。処理 5 で入力したときだけ保存する |
+| `.dev.vars` | `AI_GATEWAY_API_KEY` | Vercel AI Gateway の API キー |
+| `.dev.vars` | `ANTHROPIC_API_KEY` | Anthropic の API キー。`llm.mode` が `cloudflare` のときは要らない |
+| `.dev.vars` | `RAG_API_KEY` | クライアントが、この実装の API を呼び出すときに送る API キー。Worker は、クライアントが送った値がこの値と一致するリクエストだけを処理する。`setup.sh` がランダムな値を生成する |
 
-| 変数 | 書く値 |
+Index の作成、ベクトルの保存、Worker のデプロイには Wrangler を使います。
+Wrangler は `.env` の API トークンではなく `wrangler login` で Cloudflare から受け取った認証情報を使います。
+
+API キーを変えるときは、`.dev.vars` の値を書き換えて、`./setup.sh` をもう一度実行します。
+
+#### 端末から実行できないとき
+
+CI のように、入力を受け付けない環境では、`setup.sh` は質問をせず、足りない値を表示して終了します。
+次の環境変数で値を渡すと、質問なしで最後まで進みます。
+
+| 環境変数 | 値 |
 | --- | --- |
-| `WORKERS_AI_ACCOUNT_ID` | Cloudflare のアカウント ID。`pnpm exec wrangler whoami` が表示する |
-| `WORKERS_AI_API_TOKEN` | Cloudflare の API トークン。API トークンは、Cloudflare の API を呼び出すときに送る秘密の文字列で、実行できる操作がトークンごとに決まっている。Cloudflare のダッシュボード（Web の管理画面）で、Workers AI の AI モデルを実行できるトークンを作成する |
+| `CLOUDFLARE_API_TOKEN` | Wrangler が使う API トークン |
+| `CLOUDFLARE_ACCOUNT_ID` | 使えるアカウントが複数あるときの、アカウント ID |
+| `AI_GATEWAY_API_KEY`、`ANTHROPIC_API_KEY` | API キー |
+| `WORKERS_AI_API_TOKEN` | `CLOUDFLARE_API_TOKEN` のトークンで Workers AI を呼び出せないときの、API トークン |
 
-Workers AI が、このトークンでの AI モデルの実行を拒否したとき、登録のコマンドは、Workers AI が返した JSON をエラーとして表示して終了します。
+### 3. 手元のマシンで Worker を起動する
 
-`.dev.vars` は、Worker を手元のマシンで起動するコマンド（手順 5 の `wrangler dev`）が読むファイルです。
-`wrangler dev` は、ここに書いた値を、起動した Worker に渡します。
-
-| 変数 | 書く値 |
-| --- | --- |
-| `AI_GATEWAY_API_KEY` | Vercel AI Gateway の API キー |
-| `ANTHROPIC_API_KEY` | Anthropic の API キー。`llm.mode` が `cloudflare` のときは、空のままでよい |
-| `RAG_API_KEY` | クライアントが、この実装の API を呼び出すときに送る API キー。Worker は、クライアントが送った値がこの値と一致するリクエストだけを処理する。`setup.sh` がランダムな値を書き込んでいるので、書き換えなくてよい |
-
-Index の作成、ベクトルの保存、Worker のデプロイは、Wrangler が行います。
-Wrangler は、`.env` の API トークンではなく、手順 2 の `wrangler login` で Cloudflare から受け取った認証情報を使います。
-
-### 4. ファイルを登録する
+デプロイする前に手元のマシンで動作を確かめるときは、`--no-deploy` を付けて `setup.sh` を実行します。
+`--no-deploy` を付けると、処理 7 と 8 を実行せずに終了します。
 
 ```bash
-pnpm run index
-pnpm run upload
+./setup.sh --no-deploy
 ```
 
-`pnpm run index` は、`rag.config.ts` に従ってファイルを集め、チャンクに分割し、各チャンクを Workers AI で Embedding します。
-各チャンクには、収集元のディレクトリの名前（同梱の設定では `hono`）、ファイルのパス、チャンクの本文の 3 つから計算した ID を付けます。
-続いて、各チャンクの ID、本文、ファイルのパス、ベクトルを含むデータを、Index ごとのファイルに書き出します。
-同梱の設定では、`data/docs.ndjson`、`data/source.ndjson`、`data/tests.ndjson` の 3 つです。
-1 つのファイルを書き出すたびに、その Index のチャンクの件数を表示します。
-Hono のリポジトリでコミット `717dc17`（タグ `v4.13.23`）をチェックアウトした状態で実行すると、表示は次のようになります。
-
-```text
-docs: 96 chunks
-source: 2878 chunks
-tests: 2289 chunks
-```
-
-手順 1 の `git clone` は、実行した時点の最新のコミットを取得します。
-このため、手順 1 のとおりに取得したリポジトリでは、件数がこの例と一致しないことがあります。
-
-`pnpm run upload` は、書き出したファイルの内容を、Wrangler を使って Vectorize の各 Index に送ります。
-Vectorize は、同じ ID のベクトルが Index にあれば置き換え、無ければ追加します。
-
-Vectorize は、`pnpm run upload` が終了した時点では、受け取ったベクトルの Index への書き込みを終えていないことがあります。
-このため、コマンドが終了した直後は、保存したチャンクがまだ検索の結果に現れないことがあります。
-次のコマンドは、`oss-docs` に書き込み済みのベクトルの件数を `vectorCount` として表示します。
-
-```bash
-pnpm exec wrangler vectorize info oss-docs
-```
-
-### 5. 手元のマシンで Worker を起動する
+続いて、Worker を手元のマシンで起動します。
 
 ```bash
 pnpm exec wrangler dev
 ```
 
 `wrangler dev` は、Worker を手元のマシンで起動し、`http://localhost:8787` でリクエストを受け付けます。
+起動した Worker には `.dev.vars` の値が渡されます。
 Worker のコードは手元のマシンで動きますが、Workers AI と Vectorize の呼び出しは、Cloudflare 上のサービスに送られます。
 `wrangler.jsonc` で、この 2 つのサービスの呼び出しに `remote: true` を指定しているからです。
 `remote: true` は、`wrangler dev` で起動した Worker からの呼び出しを、Cloudflare 上のサービスに送る指定です。
-したがって、起動した Worker が検索するのは、手順 4 で Vectorize に保存したベクトルです。
+したがって、起動した Worker が検索するのは、`setup.sh` が Vectorize に保存したベクトルです。
 
 次のコマンドで質問を送ります。
 `<RAG_API_KEY の値>` は、`.dev.vars` の `RAG_API_KEY` の値に置き換えます。
@@ -312,32 +313,34 @@ curl -X POST http://localhost:8787/rag \
   -d '{"query":"ミドルウェアの内部実装を教えて"}'
 ```
 
-### 6. Cloudflare にデプロイする
+### 4. 登録とデプロイを別々に実行する
 
-Cloudflare にデプロイした Worker は、`.dev.vars` を読みません。
-デプロイした Worker に渡す秘密の値は、次の 3 つのコマンドで Cloudflare に保存します。
-各コマンドは値の入力を求めるので、`.dev.vars` に書いた値を入力します。
-
-```bash
-pnpm exec wrangler secret put AI_GATEWAY_API_KEY
-pnpm exec wrangler secret put ANTHROPIC_API_KEY
-pnpm exec wrangler secret put RAG_API_KEY
-```
-
-`llm.mode` が `cloudflare` のときは、Worker は Claude を呼び出さないので、2 つ目のコマンドは要りません。
-設定にある名前の Worker（同梱の設定では `oss-rag`）がまだ Cloudflare に無い状態でこれらのコマンドを実行すると、Wrangler は、その名前の Worker を作成して値を保存するかを尋ねます。
-
-続いて、次のコマンドで Worker をデプロイします。
+`setup.sh` の処理のうち、Embedding、ベクトルの送信、デプロイは、次のコマンドで 1 つずつ実行できます。
+どのコマンドも、`setup.sh` が書き出した `wrangler.jsonc` か `.env` を使うので、`setup.sh` を 1 回実行したあとに使います。
 
 ```bash
+pnpm run index
+pnpm run upload
 pnpm exec wrangler deploy
 ```
 
-デプロイが終わると、Wrangler は Worker の URL を表示します。
-この URL の後ろに `/rag` を付けたものが、API の URL です。
+`pnpm run index` は、`rag.config.ts` に従ってファイルを集め、チャンクに分割し、すべてのチャンクを Embedding し直します。
+続いて、各チャンクの ID、本文、ファイルのパス、ベクトルを含むデータを、Index ごとのファイルに書き出します。
+同梱の設定では `data/docs.ndjson`、`data/source.ndjson`、`data/tests.ndjson` の 3 つです。
 
-デプロイした Worker は、チャンクの本文を Vectorize から読み、手元のマシンにあるファイルを読みません。
-このため、手元のマシンを停止していても、Worker は回答の文を返します。
+`pnpm run upload` は、書き出したファイルの内容を、Wrangler を使って Vectorize の各 Index に送ります。
+Vectorize は、同じ ID のベクトルが Index にあれば置き換え、無ければ追加します。
+Vectorize は、送信が終了した時点では、受け取ったベクトルの Index への書き込みを終えていないことがあります。
+このため、送信した直後は、保存したチャンクがまだ検索の結果に現れないことがあります。
+次のコマンドは `oss-docs` に書き込み済みのベクトルの件数を `vectorCount` として表示します。
+
+```bash
+pnpm exec wrangler vectorize info oss-docs
+```
+
+`wrangler deploy` は、`.dev.vars` を読みません。
+`setup.sh` でデプロイしたときに Cloudflare に保存した秘密の値は、そのあと `wrangler deploy` を実行しても残ります。
+秘密の値を変えるときは、`setup.sh` を使います。
 
 ## API の呼び出し方
 
@@ -492,7 +495,8 @@ export default defineConfig({
 - `llm.mode` が `cloudflare` なので、回答の文は、常に Workers AI の `@cf/openai/gpt-oss-120b` で生成する。
   `llm.claude` の値は使わない。
 
-`rag.config.ts` を書き換えたあとの手順は、「セットアップからデプロイまで」の手順 2 以降と同じです。
+`rag.config.ts` を書き換えたあとは、`tools/rag/` で `./setup.sh` を実行します。
+収集元のディレクトリにはファイルがあるので、Git リポジトリの取得は行われません。
 
 `classify` が `indexes` に無い名前を返すと、`pnpm run index` はエラーを表示して終了します。
 この例のように、`classify` の中に Index 名を文字列で直接書いている場合は、`pnpm check` も、この誤りを報告します。
@@ -512,7 +516,7 @@ Worker は、`POST /rag` のリクエストを受け取るたびに、API の実
 `env` には、次の 3 種類の値が入っています。
 
 - 秘密の値。
-  デプロイした Worker では、「セットアップからデプロイまで」の手順 6 で Cloudflare に保存した値である。
+  デプロイした Worker では、`setup.sh` が、デプロイするときに Cloudflare に保存した値である。
   `wrangler dev` で起動した Worker では、`.dev.vars` に書いた値である。
 - `wrangler.jsonc` に書いてある設定値。
 - Worker から Workers AI と Vectorize を呼び出すためのオブジェクト。
@@ -580,7 +584,7 @@ DPoP の検証に使うリクエストの内容は、HTTP メソッド、URL、`
 
 運用中の API で検索を継続したい場合は、削除前に [別の Index を準備して切り替える設計](./docs/Cloudflare本番設計/12-13_検索データの更新と段階公開.md#検索データを止めずに更新する) を参照してください。
 
-`pnpm run index` と `pnpm run upload` を再実行したときの動作は、チャンクごとに次のように分かれます。
+`./setup.sh` を再実行したときと、`pnpm run index` と `pnpm run upload` を再実行したときの動作は、チャンクごとに次のように分かれます。
 
 - 前回と同じファイルの同じ本文から作ったチャンクは、前回と同じ ID になり、Vectorize にあるベクトルを置き換える。
   ID を、収集元のディレクトリの名前、ファイルのパス、チャンクの本文の 3 つから計算しているからである。
@@ -597,8 +601,6 @@ pnpm exec wrangler vectorize delete oss-docs
 pnpm exec wrangler vectorize delete oss-source
 pnpm exec wrangler vectorize delete oss-tests
 ./setup.sh
-pnpm run index
-pnpm run upload
 ```
 
 Index を削除してから、登録し直したベクトルの書き込みが終わるまでのあいだ、Worker はその Index からチャンクを取り出せません。
@@ -630,6 +632,7 @@ pnpm test
 `pnpm check` は、TypeScript の型検査を実行します。
 `pnpm test` は、`app/test/` にあるテストを実行します。
 テストは、Cloudflare、Vercel AI Gateway、Anthropic の API への通信を、決まった応答を返す関数に置き換えて実行します。
+Wrangler はテスト用の偽のコマンドに置き換えます。
 そのため、アカウントや API キーが無くても実行できます。
 
 `workers/` を変更したときは、次のコマンドも実行します。

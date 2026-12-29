@@ -22,8 +22,8 @@ const STACK = {
   mtls: true,
   authHost: 'auth.example.test',
   authMtlsHost: 'auth-mtls.example.test',
-  apiHost: 'api.example.test',
-  apiMtlsHost: 'api-mtls.example.test',
+  apiHost: 'rag-api.example.test',
+  apiMtlsHost: 'rag-api-mtls.example.test',
 }
 
 test('設定ファイル: 値を書いて読むと、同じ値に戻る', () => {

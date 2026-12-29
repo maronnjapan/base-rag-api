@@ -8,9 +8,9 @@ import { handle } from '../src/index.ts'
  */
 
 export const ISSUER = 'https://auth.example.test'
-export const AUDIENCE = 'https://api.example.test'
-export const API_HOST = 'api.example.test'
-export const MTLS_HOST = 'api-mtls.example.test'
+export const AUDIENCE = 'https://rag-api.example.test'
+export const API_HOST = 'rag-api.example.test'
+export const MTLS_HOST = 'rag-api-mtls.example.test'
 export const MODEL = '@cf/openai/gpt-oss-20b'
 
 const encoder = new TextEncoder()

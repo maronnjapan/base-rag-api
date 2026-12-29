@@ -69,10 +69,10 @@ export function stackOf(env: EnvSource = processEnv): Stack {
   const prefix = env.RAG_STACK_PREFIX || 'rag'
   const zone = env.RAG_ZONE || undefined
   const authHost = zone && (env.RAG_AUTH_HOST || `auth.${zone}`)
-  const apiHost = zone && (env.RAG_API_HOST || `api.${zone}`)
+  const apiHost = zone && (env.RAG_API_HOST || `rag-api.${zone}`)
   const mtls = zone !== undefined && env.RAG_MTLS !== 'off'
   const authMtlsHost = mtls ? env.RAG_AUTH_MTLS_HOST || `auth-mtls.${zone}` : undefined
-  const apiMtlsHost = mtls ? env.RAG_API_MTLS_HOST || `api-mtls.${zone}` : undefined
+  const apiMtlsHost = mtls ? env.RAG_API_MTLS_HOST || `rag-api-mtls.${zone}` : undefined
   return {
     prefix,
     zone,

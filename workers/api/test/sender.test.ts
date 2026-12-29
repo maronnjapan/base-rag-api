@@ -180,7 +180,7 @@ describe('送信者の確認（DPoP）', () => {
 
   it.each([
     ['メソッドが違う', { htm: 'GET' }],
-    ['URL が違う', { htu: 'https://api.example.test/other' }],
+    ['URL が違う', { htu: 'https://rag-api.example.test/other' }],
     ['ホストが違う', { htu: 'https://evil.example.test/rag' }],
     ['ath がない', { ath: undefined }],
     ['ath がほかのトークンのもの', { ath: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' }],
@@ -370,6 +370,6 @@ describe('ホスト名の設定', () => {
   it('ホスト名を設定していないとき（テスト）は、どのホスト名でも DPoP で受け付ける', async () => {
     const { env } = harness(signer, { API_HOST: '', API_MTLS_HOST: '' })
     expect((await callWithDpop(signer, env, { host: 'localhost' })).status).toBe(200)
-    expect(API_HOST).toBe('api.example.test')
+    expect(API_HOST).toBe('rag-api.example.test')
   })
 })

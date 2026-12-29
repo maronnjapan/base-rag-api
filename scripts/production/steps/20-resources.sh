@@ -20,18 +20,18 @@ ensure_named() {
     kept "$label $name"
     return 0
   fi
-  if ! cf_try_change "$@"; then
+  until cf_try_change "$@"; do
     # 同じ名前のものがすでにあるために、失敗したのかもしれません。もう一度調べて、あればそれを使います。
     local create_error="$CF_ERR"
     RESOURCE_ID="$("$lookup" "$name")"
-    if [[ -z "$RESOURCE_ID" ]]; then
-      CF_ERR="$create_error"
-      show_cf_failure "$@"
-      exit 1
+    if [[ -n "$RESOURCE_ID" ]]; then
+      kept "$label $name"
+      return 0
     fi
-    kept "$label $name"
-    return 0
-  fi
+    CF_ERR="$create_error"
+    show_cf_failure "$@"
+    ask_retry || exit 1
+  done
   if [[ $DRY_RUN -eq 0 ]]; then
     RESOURCE_ID="$(json_query "$CF_OUT" "$id_expression")"
     if [[ -z "$RESOURCE_ID" ]]; then RESOURCE_ID="$("$lookup" "$name")"; fi
@@ -171,7 +171,32 @@ $operation" \
     'スクリプトからは確かめられません。設定を済ませたことを、スクリプトに伝えてください。'
 }
 
+# R2 を使えるかどうかを返します。R2 は、アカウントで有効にするまで使えません。
+r2_is_enabled() {
+  cf_read r2 buckets list --per-page 1
+}
+
+ensure_r2_enabled() {
+  can_lookup || return 0
+  if r2_is_enabled; then return 0; fi
+  show_cf_failure r2 buckets list --per-page 1
+  manual_step r2-enable blocking r2_is_enabled 'R2 を使えるようにする' \
+    '監査記録を、R2 のバケットに保存します。
+R2 は、アカウントで 1 回だけ、利用の申し込み（R2 subscription）を済ませると使えるようになります。
+毎月の無料枠があり、超えた分だけ料金がかかります。
+  料金の出典: https://developers.cloudflare.com/r2/pricing/' \
+    '申し込みでは、本人が支払い方法と内容を確かめて確定する必要があります。
+バケットの一覧を取得できなかったので（上のエラー）、申し込みが済んでいない可能性があります。
+権限のエラーが出ているときは、サインインのしかたか、API トークンの Workers R2 Storage の権限を見直してください。' \
+    'https://dash.cloudflare.com/?to=/:account/r2/overview' \
+    '1. 上のページを開きます。
+2. 画面の案内に従って、申し込みを確定します。バケットは、このあとでスクリプトが作ります。
+  詳しい手順: https://developers.cloudflare.com/r2/get-started/' \
+    'スクリプトが cf r2 buckets list で、バケットの一覧を取得できることを確かめます。'
+}
+
 step_r2() {
+  ensure_r2_enabled
   ensure_named 'R2 バケット' lookup_bucket "$AUDIT_BUCKET" 'd?.name' r2 buckets create --name "$AUDIT_BUCKET"
   # バケットは、名前がそのまま ID です。--dry-run でまだ作っていないときは、ルールを「まだない」ものとして表示します。
   ensure_bucket_rule lock "監査記録を ${AUDIT_RETAIN_DAYS} 日のあいだ消せなくするルール（Bucket Lock）" "$AUDIT_BUCKET-retain-${AUDIT_RETAIN_DAYS}d" "$AUDIT_RETAIN_DAYS"
@@ -194,9 +219,70 @@ vector_files_exist() {
   return 0
 }
 
+# 資料のデータを作る補助のスクリプトを実行します。data/ への書き出しと、前回の結果の再利用は、このスクリプトが行います。
+build_vectors() {
+  BUILD_CF_BIN="$CF_BIN" BUILD_CF_CWD="$REPO_ROOT" node --disable-warning=ExperimentalWarning "$HELPERS_DIR/build-vectors.mjs" "$1" "$REPO_ROOT"
+}
+
+# 収集元のファイルがなければ、rag.config.ts に書いてある Git リポジトリから取得します。
+#   取得元が書いていないか、取得できないときは、端末では取得元を尋ねます。用意できなければ 0 以外を返します。
+prepare_sources() {
+  ensure_tool Git git_is_ready git https://git-scm.com/downloads '検索する資料を、Git リポジトリから取得するために使います。'
+  until build_vectors sources; do
+    [[ $INTERACTIVE -eq 1 ]] || return 1
+    note '検索の対象にするファイルを、上に表示した場所に用意します。場所は、rag.config.ts の root で決めています。'
+    ask 'Git リポジトリの URL（ファイルを自分で置いたときは、何も入力せずに Enter。あとで行うときは s）'
+    case "$REPLY_TEXT" in
+      s | S) return 1 ;;
+      '') unset RAG_SOURCE_REPOSITORY ;;
+      *) export RAG_SOURCE_REPOSITORY="$REPLY_TEXT" ;;
+    esac
+  done
+}
+
+# 資料を分割して埋め込みを計算し、data/ にインデックスごとの NDJSON を書き出します。用意できなければ 0 以外を返します。
+#   はじめは cf ai run を使います。使えないときは、端末では Workers AI の API トークンを受け取って続けます。
+#   途中で止まっても、計算の済んだ分は残ります。次の実行では、残りだけを計算します。
+create_vector_files() {
+  local status guided=0
+  note '資料のデータ（data/ の NDJSON）を作ります。'
+  prepare_sources || return 1
+  note 'Workers AI で埋め込みを計算します。資料の量に応じた料金がかかります。無料枠と単価は次のページにあります。'
+  note '  https://developers.cloudflare.com/workers-ai/platform/pricing/'
+  while true; do
+    status=0
+    build_vectors build || status=$?
+    if [[ $status -eq 0 ]]; then return 0; fi
+    [[ $INTERACTIVE -eq 1 ]] || return 1
+    if [[ $status -ne 4 ]]; then
+      ask_retry || return 1
+      continue
+    fi
+    # 終了コード 4 は、Workers AI を呼び出せなかったことを表します。
+    if [[ $guided -eq 0 ]]; then
+      note 'cf から Workers AI を呼び出せなかったので（上のエラー）、Workers AI の API トークンを使います。'
+      note '開くページ: https://dash.cloudflare.com/?to=/:account/ai/workers-ai'
+      note '  1. Use REST API を選びます。'
+      note '  2. Create a Workers AI API Token を選び、内容を変えずに Create API Token を選びます。'
+      note '  3. Copy API Token で、トークンをコピーします。'
+      note '通信のエラーなど、トークンと関係のない原因のときは、直してから何も入力せずに Enter キーを押すと、cf でもう一度試します。'
+      guided=1
+    fi
+    ask_hidden 'Workers AI の API トークン（入力した文字は表示されません。あとで行うときは s）'
+    if [[ "$REPLY_TEXT" == s || "$REPLY_TEXT" == S ]]; then return 1; fi
+    # この実行のあいだだけ使います。ファイルには書きません。
+    export WORKERS_AI_API_TOKEN="$(trim "$REPLY_TEXT")"
+    REPLY_TEXT=''
+  done
+}
+
 # upload_vectors <インデックスの名前> <NDJSON のファイル> <今回作ったインデックスなら 1>
 upload_vectors() {
   local index="$1" file="$2" created_now="$3" digest known count=0 batch
+  if [[ ! -s "$file" ]]; then
+    kept "ベクトルの登録 $index（対象の資料がないので、送信しません）"
+    return 0
+  fi
   digest="$(openssl dgst -sha256 -r "$file" | cut -d' ' -f1)"
   known="$(state_get "vectorize.$index.sha256")"
   if [[ "$created_now" -eq 0 && "$digest" == "$known" ]]; then
@@ -225,12 +311,22 @@ upload_vectors() {
 }
 
 step_vectorize() {
-  local existing='[]' count index name file found created_now
+  local existing='[]' count index name file found created_now data_ready=1
   if can_lookup; then
     cf_must_read vectorize list
     existing="$(json_query "$CF_OUT" 'rows')"
   fi
   count="$(json_query "$STACK_JSON" 'd.indexes.length')"
+
+  if [[ "${RAG_REBUILD_VECTORS:-}" == 1 ]] || ! vector_files_exist; then
+    if [[ $DRY_RUN -eq 1 ]]; then
+      changed '資料のデータ（収集元のファイルを分割し、Workers AI で埋め込みを計算して、data/ に書き出し）'
+    elif create_vector_files; then
+      changed '資料のデータ（data/ に書き出し）'
+    else
+      data_ready=0
+    fi
+  fi
 
   for ((index = 0; index < count; index++)); do
     json_assign "$STACK_JSON" name="d.indexes[$index].vectorize" file="d.indexes[$index].file"
@@ -250,35 +346,23 @@ step_vectorize() {
       changed "Vectorize のインデックス $name（作成）"
       created_now=1
     fi
-    if [[ -f "$file" ]]; then
+    if [[ -f "$file" && $data_ready -eq 1 ]]; then
       upload_vectors "$name" "$file" "$created_now"
+    elif [[ $DRY_RUN -eq 1 ]]; then
+      changed "ベクトルの登録 $name"
     else
       note "登録するデータがまだありません: $file"
     fi
   done
 
-  if vector_files_exist; then return 0; fi
-  manual_step vector-data later vector_files_exist 'API が検索する資料のデータを作る' \
-    'API が検索する資料を、Vectorize に登録します。
-登録するまでは、API は質問に合う資料を見つけられません。' \
-    '登録するデータ（data/ の NDJSON）は、収集元のファイルを分割し、Workers AI で埋め込みを計算して作ります。
-計算には、Workers AI を呼ぶための API トークンが必要で、料金もかかります。そのため、このスクリプトからは実行しません。' \
-    "データの作り方の説明: $REPO_ROOT/README.md の「セットアップからデプロイまで」
-API トークンを作るページ: https://dash.cloudflare.com/profile/api-tokens" \
-    "1. 収集元のファイルを置きます。同梱の設定（rag.config.ts）では、repositories/hono に置きます。
-2. $REPO_ROOT/.env に、WORKERS_AI_ACCOUNT_ID と WORKERS_AI_API_TOKEN を書きます。
-3. $REPO_ROOT で、次のコマンドを実行します。data/ にインデックスごとの NDJSON が書き出されます。
-     pnpm run index
-4. 次のコマンドで、この手順をもう一度実行します。
-     $SETUP_COMMAND --step vectorize" \
-    'スクリプトが data/ の NDJSON を Vectorize に送信し、送信したファイルのハッシュを記録します。'
-  if [[ "$MANUAL_RESULT" == done ]]; then
-    # 端末で待っているあいだにデータができたので、続けて登録します。
-    for ((index = 0; index < count; index++)); do
-      json_assign "$STACK_JSON" name="d.indexes[$index].vectorize" file="d.indexes[$index].file"
-      upload_vectors "$name" "$file" 0
-    done
-  fi
+  if [[ $data_ready -eq 1 ]]; then return 0; fi
+  # 資料のデータがなくても、ほかの構築は進められます。残っている作業として記録し、先へ進みます。
+  say ''
+  say 'あとで行う作業: API が検索する資料を登録する'
+  note '資料のデータを作れなかったので、Vectorize にはまだ登録していません。登録するまでは、API は質問に合う資料を見つけられません。'
+  note '上のエラーの原因を直してから、次のコマンドを実行してください。計算の済んだ分は、計算し直しません。'
+  note "  $SETUP_COMMAND --step vectorize"
+  MANUAL_ITEMS+=('vector-data|API が検索する資料を登録する')
 }
 
 # ------------------------------------------------------------
@@ -326,6 +410,19 @@ save_turnstile_secret() {
   [[ "$status" == kept ]] || note 'Turnstile のシークレットを、シークレットの保管ファイルに入れました。'
 }
 
+# cf からシークレットを取得できないときに、ダッシュボードでコピーした値を受け取って保管します。
+ask_turnstile_secret() {
+  note "ウィジェット $1 のシークレットを、cf からは取得できませんでした。ダッシュボードでコピーした値を入力します。"
+  note '開くページ: https://dash.cloudflare.com/?to=/:account/turnstile'
+  note "  1. ウィジェット $1 の設定を開きます。"
+  note '  2. Secret Key の値をコピーします。'
+  REPLY_TEXT=''
+  while [[ -z "$REPLY_TEXT" ]]; do ask_hidden 'Turnstile の Secret Key（入力した文字は表示されません）'; done
+  printf '%s' "$(trim "$REPLY_TEXT")" | node "$HELPERS_DIR/store.mjs" secret-set "$SECRETS_FILE" TURNSTILE_SECRET >/dev/null || die 'Turnstile のシークレットを保管できませんでした。'
+  REPLY_TEXT=''
+  note 'Turnstile のシークレットを、シークレットの保管ファイルに入れました。'
+}
+
 step_turnstile() {
   local name="$PREFIX-login" site_key found='' body
   site_key="$(setting RAG_TURNSTILE_SITE_KEY)"
@@ -357,8 +454,12 @@ step_turnstile() {
       cf_change turnstile widgets update "$site_key" --body "$body"
       changed "Turnstile ウィジェット $name（$AUTH_HOST を追加）"
     fi
-    if [[ $DRY_RUN -eq 0 ]] && ! secret_has TURNSTILE_SECRET && ! save_turnstile_secret "$found"; then
-      attention "Turnstile のシークレットを取得できませんでした。ダッシュボードでウィジェット $name のシークレットを確かめ、環境変数 RAG_SECRET_TURNSTILE_SECRET に入れてから secrets の手順を実行してください。"
+    if [[ $DRY_RUN -eq 0 && -z "${RAG_SECRET_TURNSTILE_SECRET:-}" ]] && ! secret_has TURNSTILE_SECRET && ! save_turnstile_secret "$found"; then
+      if [[ $INTERACTIVE -eq 1 ]]; then
+        ask_turnstile_secret "$name"
+      else
+        attention "Turnstile のシークレットを取得できませんでした。ダッシュボードでウィジェット $name のシークレットを確かめ、環境変数 RAG_SECRET_TURNSTILE_SECRET に入れてから secrets の手順を実行してください。"
+      fi
     fi
   else
     # 管理モード（managed）は、必要なときだけ利用者に確認を求めます。配列を含むので、本文は JSON で渡します。

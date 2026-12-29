@@ -40,6 +40,11 @@ const DEFAULT_STATE = {
   mtlsHostnames: [],
   spendPolicies: [],
   emailAddresses: [],
+  sendingDomains: [],
+  alertPolicies: [],
+  r2Enabled: true,
+  // ゾーンの状態を、何回調べたら active にするかです。ネームサーバーの切り替えが反映されるまでの時間の代わりです。
+  zoneActivatesAfter: null,
   pushed: [],
   // コマンドの先頭（例: "billing spend-policies create"）を書くと、そのコマンドが失敗します。
   failures: [],
@@ -76,6 +81,13 @@ const bodyOf = flags => JSON.parse(flags.body ?? '{}')
 const id = prefix => `${prefix}-${randomUUID().slice(0, 8)}`
 
 const command = argv.join(' ')
+// 書いたコマンドが 1 回だけ失敗します。原因を直してからやり直したときの動きを確かめるために使います。
+const once = (state.failOnce ?? []).findIndex(failure => command.startsWith(failure))
+if (once >= 0) {
+  const [failure] = state.failOnce.splice(once, 1)
+  save()
+  fail(`偽の cf: ${failure} は 1 回だけ失敗する設定です。`)
+}
 for (const failure of state.failures) {
   if (command.startsWith(failure)) fail(`偽の cf: ${failure} は失敗する設定です。`)
 }
@@ -93,10 +105,16 @@ if (argv[0] === 'build') {
 }
 
 if (argv[0] === 'auth' && argv[1] === 'whoami') {
-  out(state.signedIn ? { authenticated: true, tokenValid: true, accounts: state.accounts } : { authenticated: false })
-  process.exit(state.signedIn ? 0 : 1)
+  const signedIn = state.signedIn || process.env.CLOUDFLARE_API_TOKEN === 'good-token'
+  out(signedIn ? { authenticated: true, tokenValid: true, accounts: state.accounts } : { authenticated: false })
+  process.exit(signedIn ? 0 : 1)
 }
-if (!state.signedIn) fail('Not authenticated. Run `cf auth login`.')
+if (argv[0] === 'auth' && argv[1] === 'login') {
+  state.signedIn = true
+  save()
+  process.exit(0)
+}
+if (!state.signedIn && process.env.CLOUDFLARE_API_TOKEN !== 'good-token') fail('Not authenticated. Run `cf auth login`.')
 
 const { positional, flags } = parse(argv)
 const path = positional.join(' ')
@@ -138,6 +156,11 @@ switch (true) {
     break
 
   case path === 'zones list':
+    if (state.zoneActivatesAfter !== null) {
+      if (state.zoneActivatesAfter === 0) for (const zone of state.zones) zone.status = 'active'
+      else if (state.zones.length > 0) state.zoneActivatesAfter -= 1
+      save()
+    }
     out(state.zones.filter(zone => !flags.name || zone.name === flags.name))
     break
   case path === 'zones create': {
@@ -145,6 +168,17 @@ switch (true) {
     state.zones.push(zone)
     save()
     out(zone)
+    break
+  }
+
+  case path === 'zones activation-check activate':
+    zoneOf()
+    out({ id: flags.zone })
+    break
+
+  case path.startsWith('ai run '): {
+    const { text } = bodyOf(flags)
+    out({ shape: [text.length, 1024], data: text.map(() => Array.from({ length: 1024 }, () => 0.25)) })
     break
   }
 
@@ -210,6 +244,7 @@ switch (true) {
   }
 
   case path === 'r2 buckets list':
+    if (!state.r2Enabled) fail('Please enable R2 through the Cloudflare Dashboard.')
     out({ buckets: Object.keys(state.buckets).filter(name => name.includes(flags['name-contains'] ?? '')).map(name => ({ name })) })
     break
   case path === 'r2 buckets create':
@@ -300,8 +335,40 @@ switch (true) {
   }
 
   case path === 'email-routing addresses list':
-    out(state.emailAddresses.map(email => ({ email, verified: '2026-01-01T00:00:00Z' })))
+    out(state.emailAddresses)
     break
+  case path === 'email-routing addresses create':
+    state.emailAddresses.push({ email: flags.email, verified: null })
+    save()
+    out(state.emailAddresses.at(-1))
+    break
+  case path === 'email-sending subdomains list':
+    zoneOf()
+    out(state.sendingDomains)
+    break
+  case path === 'email-sending subdomains create':
+    zoneOf()
+    state.sendingDomains.push({ id: id('sending'), name: flags.name, enabled: true })
+    save()
+    out(state.sendingDomains.at(-1))
+    break
+
+  case path === 'alerting policies list':
+    out(state.alertPolicies)
+    break
+  case path === 'alerting policies create':
+    state.alertPolicies.push({ id: id('alert'), ...bodyOf(flags) })
+    save()
+    out({ id: state.alertPolicies.at(-1).id })
+    break
+  case path.startsWith('alerting policies update '): {
+    const policy = state.alertPolicies.find(candidate => candidate.id === positional[3])
+    if (!policy) fail(`policy not found: ${positional[3]}`)
+    Object.assign(policy, bodyOf(flags))
+    save()
+    out({ id: policy.id })
+    break
+  }
 
   case path.startsWith('rulesets entrypoint get '): {
     const zone = zoneOf()

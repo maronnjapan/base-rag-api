@@ -118,13 +118,21 @@ deploy_worker() {
     node "$HELPERS_DIR/store.mjs" deploy-file "$SECRETS_FILE" "$secrets_file" "${secret_names[@]}" || die "Worker $worker に渡すシークレットを用意できませんでした。"
     arguments+=(--secrets-file "$secrets_file")
   fi
-  if ! cf_exec "$dir" "${arguments[@]}"; then
-    if [[ -n "$secrets_file" ]]; then rm -f "$secrets_file"; fi
+  until cf_exec "$dir" "${arguments[@]}"; do
     show_cf_failure "${arguments[@]}"
-    die "Worker $expected をデプロイできませんでした。" \
-      '「リソースが見つからない」というエラーのときは、D1、Queue、R2、Vectorize の手順が済んでいるかを確かめてください。' \
-      'ダッシュボードで Worker を書き換えたあとは、cf が上書きを止めることがあります。そのときは、エラーの案内に従ってください。'
-  fi
+    {
+      problem "Worker $expected をデプロイできませんでした。"
+      note '「リソースが見つからない」というエラーのときは、D1、Queue、R2、Vectorize の手順が済んでいるかを確かめてください。'
+      note 'workers.dev のサブドメインがないというエラーのときは、次のページを開いて登録してください。'
+      note '  https://dash.cloudflare.com/?to=/:account/workers-and-pages'
+      note 'ホスト名の DNS レコードがすでにあるというエラーのときは、ダッシュボードの DNS のページで、そのレコードを消してください。'
+      note 'ダッシュボードで Worker を書き換えたあとは、cf が上書きを止めることがあります。そのときは、エラーの案内に従ってください。'
+    } >&2
+    if ! ask_retry; then
+      if [[ -n "$secrets_file" ]]; then rm -f "$secrets_file"; fi
+      exit 1
+    fi
+  done
   if [[ -n "$secrets_file" ]]; then rm -f "$secrets_file"; fi
   state_set "deploy.$worker" "$marker"
   changed "Worker $expected（デプロイ）"
@@ -260,7 +268,12 @@ step_mtls() {
     kept "クライアント証明書（ID は $(state_get mtls.certificateId)、期限は $(state_get mtls.expiresOn)）"
   elif [[ -f "$ADMIN_KEY_FILE" && -f "$ADMIN_CERT_FILE" && -n "$(state_get mtls.certificateId)" ]]; then
     # 証明書が失効しているか、期限が切れています。運用担当者が失効させたのかもしれないので、勝手には作り直しません。
-    attention "記録してあるクライアント証明書が、有効ではありません（状態: ${CERT_STATUS:-不明}）。新しい証明書を発行するときは、RAG_RENEW_CLIENT_CERTIFICATE=1 を付けて mtls の手順を実行してください。"
+    note "記録してあるクライアント証明書が、有効ではありません（状態: ${CERT_STATUS:-不明}）。"
+    if [[ $INTERACTIVE -eq 1 && $DRY_RUN -eq 0 ]] && ask_yes_no '新しいクライアント証明書を発行しますか。管理用のサーバーの鍵と証明書は、新しいものに入れ替えることになります'; then
+      issue_client_certificate "$admin_id"
+    else
+      attention "クライアント証明書が有効ではないので、管理用のサーバーは接続できません。新しい証明書を発行するときは、RAG_RENEW_CLIENT_CERTIFICATE=1 を付けて mtls の手順を実行してください。"
+    fi
   else
     issue_client_certificate "$admin_id"
   fi

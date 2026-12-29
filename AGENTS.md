@@ -71,7 +71,7 @@ python3 .agents/skills/yomiyasu/scripts/yomiyasu_lint.py <ファイルのパス>
 
 | パス | 内容 |
 | --- | --- |
-| `app/` | 開発用の API。共有キーで認証する。`rag.config.ts` とリポジトリの直下の `setup.sh` で動かす |
+| `app/` | 開発用の API。共有キーで認証する。リポジトリの直下の `setup.sh` が、`rag.config.ts` の設定で資料を登録し、Worker をデプロイする |
 | `workers/auth`、`workers/api`、`workers/state`、`workers/audit`、`workers/monitor` | 本番用の 5 つの Worker |
 | `workers/shared/` | 5 つの Worker が共有するコード。Worker の間の呼び出しの形と台帳の上限は `contracts.ts`、Worker とリソースの名前は `stack.ts` にある |
 | `workers/e2e/` | Worker をつないだテスト。デプロイしない |
@@ -122,7 +122,8 @@ pnpm test:production
 次の操作は実際の Cloudflare アカウントの状態を変えるので、人が実行します。AI は実行しません。
 
 - `cf deploy`。`--dry-run` を付けたときは実行してかまいません。
+- リポジトリの直下の `setup.sh`。`--help` を付けたときは実行してかまいません。`pnpm test` は、偽の Wrangler を使うので実行してかまいません。
 - `scripts/production/` の `setup.sh`、`control.sh`、`rotate-signing-key.sh`。`--dry-run`、`--list`、`--help` を付けたときは実行してかまいません。`pnpm test:production` は、偽の `cf` を使うので実行してかまいません。
-- `cf auth` などの、サインインの操作。
+- `cf auth` や `wrangler login` などの、サインインの操作。
 
 Secret の値、`production.env`、`.production/` の中のファイルを、コミット、コメント、会話での回答に含めません。

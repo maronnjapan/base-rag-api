@@ -6,8 +6,9 @@ export default defineConfig({
   // Worker は oss-rag、Vectorize Index は oss-docs・oss-source・oss-tests になる。
   name: 'oss',
 
-  // 収集元のディレクトリ。
+  // 収集元のディレクトリと、このディレクトリがまだ無いときに setup.sh が取得する Git リポジトリ。
   root: 'repositories/hono',
+  repository: 'https://github.com/honojs/hono.git',
 
   // 収集するファイルと、収集しないファイル (root からの glob)。
   include: ['**/*.{md,mdx,ts,tsx,js,jsx,mts,cts,mjs,cjs}'],

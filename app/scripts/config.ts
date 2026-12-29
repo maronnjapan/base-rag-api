@@ -6,6 +6,8 @@ export type RagConfig<K extends string = string> = {
   name: string
   /** 収集元のディレクトリ。絶対パスか、rag.config.ts があるディレクトリからの相対パス。 */
   root: string
+  /** 収集元のディレクトリがまだ無いときに、setup.sh が取得する Git リポジトリの URL。ファイルを自分で置くなら省く。 */
+  repository?: string
   /** 収集するファイル。root からの glob で、ディレクトリ・個別のファイル・拡張子を指定する。 */
   include: string[]
   /** 収集しないファイル。root からの glob。 */
@@ -39,10 +41,11 @@ export async function loadConfig() {
   return resolveConfig(config, join(import.meta.dirname, '../..'))
 }
 
-/** wrangler.jsonc の内容 (SPEC §10・§33)。 */
-export function wranglerConfig(config: Config) {
+/** wrangler.jsonc の内容 (SPEC §10・§33)。accountId を渡すと、使えるアカウントが複数あっても Wrangler が迷わない。 */
+export function wranglerConfig(config: Config, accountId?: string) {
   return {
     name: `${config.name}-rag`,
+    ...(accountId && { account_id: accountId }),
     main: 'app/src/worker.ts',
     compatibility_date: '2026-12-06',
     compatibility_flags: ['nodejs_compat'],

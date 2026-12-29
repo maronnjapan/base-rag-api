@@ -6,8 +6,9 @@
 #   bash scripts/production/setup.sh --dry-run  何も変えずに、行うことを表示します
 #   bash scripts/production/setup.sh --help     使い方を表示します
 #
+# 端末から 1 回実行すれば、構築が済むまで進みます。値の入力や手での操作が必要な所では、
+# 目的、開くページ、操作を表示し、入力されるか操作が済むのを待ってから、続きへ進みます。
 # 何度実行しても、同じ結果になります。すでにあるものは作り直しません。
-# 手で操作する必要がある所では、目的、理由、開くページ、操作、確認のしかたを表示します。
 #
 # 終了コード
 #   0: すべて済みました
@@ -61,7 +62,9 @@ usage() {
 使い方: bash scripts/production/setup.sh [オプション]
 
 本番の構成（5 つの Worker と、Worker が使うリソース）を Cloudflare に構築します。
-何度実行しても同じ結果になります。すでにあるものは作り直しません。
+端末から 1 回実行すれば、構築が済むまで進みます。先に用意しておくファイルや設定はありません。
+値の入力や手での操作が必要な所では、案内を表示し、済むのを待ってから続きへ進みます。
+途中でやめても、もう一度実行すると、済んでいる所を飛ばして続きから進みます。
 
 オプション
   --dry-run       Cloudflare の設定も、設定ファイルと作業の記録も変えずに、行うことを表示します
@@ -75,7 +78,7 @@ usage() {
 設定
   設定は、リポジトリの直下の production.env に書きます。同じ名前の環境変数でも指定できます。
   項目の説明は scripts/production/production.env.example にあります。
-  端末から実行したときは、足りない設定を質問します。
+  端末から実行したときは、足りない設定を質問し、答えを production.env に書きます。
 
   シークレットとパスワードは、production.env に書きません。環境変数で渡すか、端末で入力します。
     CLOUDFLARE_API_TOKEN       cf auth login を使わないときの API トークン
@@ -179,6 +182,7 @@ for wanted in "${MARK_DONE[@]}"; do
 done
 
 lib_init
+ensure_tools
 load_settings
 
 if [[ $DRY_RUN -eq 1 ]]; then

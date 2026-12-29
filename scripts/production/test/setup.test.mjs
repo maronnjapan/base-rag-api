@@ -4,13 +4,14 @@
 // 設定ファイル、シークレットの保管ファイル、作業の記録は、テストごとの一時フォルダーに作ります。
 // `cf build` だけは本物を実行するので、workers/*/.cloudflare/ のビルドの結果が書き換わります。
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { hasTerminal, runInTerminal } from '../../../app/test/terminal.ts'
 
 const scripts = fileURLToPath(new URL('../', import.meta.url))
 const root = fileURLToPath(new URL('../../../', import.meta.url))
@@ -52,6 +53,9 @@ function environment({ state = {}, settings = ["RAG_ZONE='example.test'"], data 
     FAKE_CF_STATE: files.cfState,
     FAKE_CF_LOG: files.cfLog,
     FAKE_CF_REAL: realCf,
+    FAKE_CURL_LOG: join(dir, 'curl-log.ndjson'),
+    // 反映を待つ時間を 0 にします。待つ動きは、時間を指定したテストで確かめます。
+    RAG_VERIFY_WAIT_SECONDS: '0',
     USER: 'tester',
   }
   return files
@@ -70,7 +74,7 @@ const commandsOf = files => readLog(files).map(entry => entry.argv.join(' '))
 
 /** Cloudflare の設定を変えないコマンドです。 */
 const READ_ONLY =
-  /^(--version|auth whoami|build|accounts |zones list|d1 list|d1 migrations list|d1 query|queues list|r2 buckets list|r2 buckets (locks|lifecycle) get|vectorize list|ai-gateway gateways list|turnstile widgets (list|get)|email-routing addresses list|rulesets (entrypoint get|list)|workers (versions|secrets) list|ssl client-certificates get|ssl certificate-authorities hostname-associations get|billing spend-policies list)/
+  /^(--version|auth whoami|build|accounts |zones list|d1 list|d1 migrations list|d1 query|queues list|ai run|r2 buckets list|r2 buckets (locks|lifecycle) get|vectorize list|ai-gateway gateways list|turnstile widgets (list|get)|email-routing addresses list|email-sending subdomains list|alerting policies list|rulesets (entrypoint get|list)|workers (versions|secrets) list|ssl client-certificates get|ssl certificate-authorities hostname-associations get|billing spend-policies list)/
 
 /** 記録の中で、設定を変えたコマンドだけを返します。d1 query は、SELECT でないものを数えます。 */
 function changingCommands(files) {
@@ -175,9 +179,9 @@ test('構築、やり直し、鍵の入れ替え、運用の指示', async t => 
 
   await t.test('1 回の実行で、リソース、登録、ルール、Worker、証明書がそろう', () => {
     const result = run(files, 'setup.sh', ['--yes'], { RAG_FIRST_USER_PASSWORD: PASSWORD })
-    // スクリプトから確かめられない手作業（Budget alert）だけが残ります。
-    assert.equal(result.status, 3, result.output)
-    assert.match(result.stdout, /残っている作業\n {2}- アカウント全体の利用額の通知（Budget alert）を作る（budget-alert）\n {2}上の案内/)
+    assert.equal(result.status, 0, result.output)
+    assert.match(result.stdout, /構築は済みました。残っている作業はありません。/)
+    assert.match(result.stdout, /回答: インストールして使います。/)
     texts.firstRun = result.output
 
     const state = cfState(files)
@@ -207,10 +211,13 @@ test('構築、やり直し、鍵の入れ替え、運用の指示', async t => 
     assert.deepEqual(state.workers['rag-state'].secrets, [])
     assert.ok(Object.values(state.workers).every(worker => worker.versions.length === 1))
     assert.equal(state.certificates.length, 1)
-    assert.deepEqual(state.mtlsHostnames, ['auth-mtls.example.test', 'api-mtls.example.test'])
+    assert.deepEqual(state.mtlsHostnames, ['auth-mtls.example.test', 'rag-api-mtls.example.test'])
     assert.deepEqual(state.spendPolicies.map(policy => [policy.product_id, policy.action, policy.threshold_cents, policy.notification_email, policy.enabled]), [
       ['workers', 'notification', 1000, 'billing@example.test', true],
       ['durable_objects', 'notification', 1000, 'billing@example.test', true],
+    ])
+    assert.deepEqual(state.alertPolicies.map(({ id: _id, name: _name, ...policy }) => policy), [
+      { alert_type: 'billing_budget_alert', enabled: true, filters: { total_spend_dollars: ['100'] }, mechanisms: { email: [{ id: 'billing@example.test' }] } },
     ])
   })
 
@@ -261,7 +268,7 @@ test('構築、やり直し、鍵の入れ替え、運用の指示', async t => 
 
   await t.test('もう一度実行しても、何も作り直さない', () => {
     clearLog(files)
-    const result = run(files, 'setup.sh', ['--yes', '--done', 'budget-alert'])
+    const result = run(files, 'setup.sh', ['--yes'])
     assert.equal(result.status, 0, result.output)
     assert.deepEqual(changingCommands(files), [])
     assert.match(result.stdout, /構築は済みました。/)
@@ -282,9 +289,27 @@ test('構築、やり直し、鍵の入れ替え、運用の指示', async t => 
     const result = run(files, 'setup.sh', ['--step', 'verify'], { FAKE_CURL_MODE: 'no-waf' })
     assert.equal(result.status, 3)
     assert.match(result.stdout, /確認できません: API の \/rag のほかのパスを、WAF が拒否する（期待した状態コードは 403、実際は 404）/)
-    const down = run(files, 'setup.sh', ['--step', 'verify'], { FAKE_CURL_MODE: 'down', RAG_VERIFY_WAIT_SECONDS: '0' })
+    const down = run(files, 'setup.sh', ['--step', 'verify'], { FAKE_CURL_MODE: 'down' })
     assert.equal(down.status, 3)
     assert.match(down.stdout, /auth\.example\.test に接続できません/)
+  })
+
+  await t.test('反映が遅れているときは確かめ直し、質問は、ほかの確認がすべて通ったあとに送る', () => {
+    const log = files.env.FAKE_CURL_LOG
+    writeFileSync(log, '')
+    const slow = run(files, 'setup.sh', ['--step', 'verify'], { FAKE_CURL_MODE: 'slow-waf', RAG_VERIFY_WAIT_SECONDS: '30', RAG_VERIFY_INTERVAL_SECONDS: '1' })
+    assert.equal(slow.status, 0, slow.output)
+    const calls = readFileSync(log, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line))
+    assert.equal(calls.filter(args => args.at(-1).endsWith('/not-registered-path')).length, 3)
+    assert.equal(calls.filter(args => args.some(arg => arg.startsWith('@'))).length, 1)
+    assert.ok(!calls.flat().some(arg => arg.includes('fake-token')), 'トークンが curl の引数に出ています')
+
+    // 質問には料金がかかるので、失敗が続いても 3 回までしか送りません。
+    writeFileSync(log, '')
+    const failed = run(files, 'setup.sh', ['--step', 'verify'], { FAKE_CURL_MODE: 'no-answer', RAG_VERIFY_WAIT_SECONDS: '5', RAG_VERIFY_INTERVAL_SECONDS: '1' })
+    assert.equal(failed.status, 3)
+    assert.match(failed.stdout, /API が回答する/)
+    assert.equal(readFileSync(log, 'utf8').split('\n').filter(line => line.includes('"@')).length, 3)
   })
 
   await t.test('式が変わったルールだけを書き換える', () => {
@@ -386,17 +411,27 @@ test('構築、やり直し、鍵の入れ替え、運用の指示', async t => 
   })
 })
 
+/** 収集元のファイルを置いたフォルダーを作ります。 */
+function sourcesOf(files) {
+  const dir = join(files.dir, 'sources')
+  mkdirSync(dir)
+  writeFileSync(join(dir, 'README.md'), '# Sample\n\nInstall it.')
+  writeFileSync(join(dir, 'index.ts'), Array.from({ length: 20 }, (_, index) => `export const value${index} = ${index}`).join('\n'))
+  return dir
+}
+
 test('入力がそろっていない構築は、できる所まで進めて、残りを案内する', () => {
   const files = environment({
-    state: { failures: ['billing spend-policies create'] },
+    state: { failures: ['billing spend-policies create', 'alerting policies create', 'ai run'] },
     settings: ["RAG_ZONE='example.test'", "RAG_FIRST_USER_ID='admin'", "RAG_SPEND_ALERT_EMAIL='billing@example.test'", "RAG_MTLS='off'"],
     data: false,
   })
+  files.env.RAG_PRODUCTION_SOURCE_DIR = sourcesOf(files)
   const result = run(files, 'setup.sh', ['--yes'])
   assert.equal(result.status, 3, result.output)
   // 資料のデータ、利用者のパスワード、利用額の通知が残ります。
   for (const id of ['vector-data', 'first-user', 'spend-alert', 'budget-alert']) assert.match(result.stdout, new RegExp(`（${id}）`))
-  assert.match(result.stdout, /pnpm run index/)
+  assert.match(result.stdout, /--step vectorize/)
   assert.match(result.stdout, /read -rs RAG_FIRST_USER_PASSWORD/)
   assert.match(result.stdout, /行いませんでした: アプリのクライアントの登録/)
 
@@ -410,14 +445,125 @@ test('入力がそろっていない構築は、できる所まで進めて、�
   assert.deepEqual(state.spendPolicies, [])
   assert.match(result.stdout, /質問を送れるクライアントが、定期試験のクライアントのほかにありません/)
 
-  // データとパスワードを渡すと、残りが済みます。
-  for (const name of ['docs', 'source', 'tests']) writeFileSync(join(files.dataDir, `${name}.ndjson`), `${JSON.stringify({ id: `${name}-0`, values: Array.from({ length: 1024 }, () => 0.1) })}\n`)
-  const state2 = cfState(files)
-  state2.failures = []
-  writeFileSync(files.cfState, JSON.stringify(state2))
-  const second = run(files, 'setup.sh', ['--yes', '--done', 'budget-alert'], { RAG_FIRST_USER_PASSWORD: PASSWORD })
+  // 原因を直してパスワードを渡すと、残りが済みます。資料は、分割と埋め込みの計算から登録まで進みます。
+  writeFileSync(files.cfState, JSON.stringify({ ...state, failures: [] }))
+  const second = run(files, 'setup.sh', ['--yes'], { RAG_FIRST_USER_PASSWORD: PASSWORD })
   assert.equal(second.status, 0, second.output)
-  assert.deepEqual(cfState(files).vectorize.map(index => index.vectors), [1, 1, 1])
+  // テストの分類にあたるファイルはないので、oss-tests には何も送りません。
+  assert.deepEqual(cfState(files).vectorize.map(index => index.vectors), [1, 20, 0])
   assert.equal(cfState(files).spendPolicies.length, 2)
+  assert.equal(cfState(files).alertPolicies.length, 1)
   assert.match(second.stdout, /完了: 利用者 admin（登録）/)
+
+  // 資料を変えて RAG_REBUILD_VECTORS=1 を付けると、変わった分だけを計算して、登録し直します。
+  writeFileSync(join(files.env.RAG_PRODUCTION_SOURCE_DIR, 'README.md'), '# Sample\n\nInstall it twice.')
+  clearLog(files)
+  const rebuilt = run(files, 'setup.sh', ['--yes', '--step', 'vectorize'], { RAG_REBUILD_VECTORS: '1' })
+  assert.equal(rebuilt.status, 0, rebuilt.output)
+  const runs = readLog(files).filter(entry => entry.argv[1] === 'run' && entry.argv[0] === 'ai')
+  assert.deepEqual(runs.map(entry => JSON.parse(entry.argv.at(-1)).text), [['README.md\n# Sample\n\nInstall it twice.']])
+  assert.deepEqual(changingCommands(files).map(command => command.split(' ').slice(0, 4).join(' ')), ['vectorize vectors upsert oss-docs'])
+})
+
+test('収集元のファイルがなければ、Git リポジトリから取得する', () => {
+  const files = environment({ data: false })
+  const repository = sourcesOf(files)
+  const git = (...args) => execFileSync('git', ['-C', repository, '-c', 'user.name=test', '-c', 'user.email=test@example.test', ...args], { stdio: 'ignore' })
+  git('init')
+  git('add', '.')
+  git('commit', '-m', 'sample')
+  const sourceDir = join(files.dir, 'repositories/sample')
+  const extra = { RAG_PRODUCTION_SOURCE_DIR: sourceDir, RAG_SOURCE_REPOSITORY: join(files.dir, 'missing') }
+  const missing = run(files, 'setup.sh', ['--yes', '--step', 'vectorize'], extra)
+  assert.equal(missing.status, 3, missing.output)
+  assert.match(missing.stdout, /取得できませんでした/)
+  assert.ok(!existsSync(sourceDir))
+  const cloned = run(files, 'setup.sh', ['--yes', '--step', 'vectorize'], { ...extra, RAG_SOURCE_REPOSITORY: repository })
+  assert.equal(cloned.status, 0, cloned.output)
+  assert.deepEqual(cfState(files).vectorize.map(index => index.vectors), [1, 20, 0])
+})
+
+test('R2 が有効でないと、申し込みのしかたを案内して止まる', () => {
+  const files = environment({ state: { r2Enabled: false } })
+  const result = run(files, 'setup.sh', ['--yes', '--step', 'r2'])
+  assert.equal(result.status, 3)
+  assert.match(result.output, /手作業が必要です: R2 を使えるようにする/)
+  assert.match(result.output, /--from r2/)
+})
+
+test('通知メールの送信元と宛先を、Email Service に登録する', () => {
+  const files = environment({ settings: ["RAG_ZONE='example.test'", "RAG_ALERT_EMAIL_TO='oncall@example.org'", "RAG_ALERT_EMAIL_FROM='monitor@mail.example.test'"] })
+  const result = run(files, 'setup.sh', ['--yes', '--step', 'alert-email'])
+  assert.equal(result.status, 0, result.output)
+  assert.deepEqual(cfState(files).sendingDomains.map(domain => domain.name), ['mail.example.test'])
+  assert.deepEqual(cfState(files).emailAddresses, [{ email: 'oncall@example.org', verified: null }])
+  clearLog(files)
+  assert.equal(run(files, 'setup.sh', ['--yes', '--step', 'alert-email']).status, 0)
+  assert.deepEqual(changingCommands(files), [])
+
+  const rejected = environment({ state: { failures: ['email-sending subdomains create'] }, settings: ["RAG_ZONE='example.test'", "RAG_ALERT_EMAIL_TO='oncall@example.org'", "RAG_ALERT_EMAIL_FROM='monitor@example.test'"] })
+  const manual = run(rejected, 'setup.sh', ['--yes', '--step', 'alert-email'])
+  assert.equal(manual.status, 3)
+  assert.match(manual.output, /email-service\/sending/)
+  assert.equal(run(rejected, 'setup.sh', ['--yes', '--step', 'alert-email', '--done', 'alert-email']).status, 0)
+})
+
+test('端末では、設定がない状態から 1 回の実行で、質問に答えながら構築を終える', { skip: !hasTerminal && 'util-linux の script がありません' }, async () => {
+  const files = environment({
+    settings: null,
+    data: false,
+    state: { signedIn: false, workersPaid: false, zones: [], zoneActivatesAfter: 3, r2Enabled: false, failOnce: ['queues create'], failures: ['ai-gateway gateways update'] },
+  })
+  files.env.RAG_PRODUCTION_SOURCE_DIR = sourcesOf(files)
+  files.env.RAG_POLL_SECONDS = '1'
+  const edit = change => writeFileSync(files.cfState, JSON.stringify({ ...cfState(files), ...change }))
+  const { status, output, unanswered } = await runInTerminal(['bash', join(scripts, 'setup.sh')], {
+    cwd: root,
+    env: files.env,
+    answers: [
+      [/本番で使うドメイン.*: $/, 'https://example.test/'],
+      [/ドメインの名前だけ[\s\S]*本番で使うドメイン.*: $/, 'example.test'],
+      [/クライアント証明書を使う接続を用意しますか.*: $/, ''],
+      [/サインインの方法の番号.*: $/, '2'],
+      [/API トークン（入力した文字は表示されません）: $/, 'bad-token'],
+      [/確かめられませんでした[\s\S]*サインインの方法の番号.*: $/, '1'],
+      // 契約を確かめられないときは、済んでいることを利用者に尋ねます。
+      [/Workers Paid を契約する[\s\S]*あとで行うときは s と入力して Enter）: $/, ''],
+      [/操作が済んでいるなら y.*: $/, 'y'],
+      // ゾーンは、ネームサーバーを切り替えたあと、何も入力しなくても、有効になると先へ進みます。
+      [/Cloudflare に追加しますか.*: $/, ''],
+      // 失敗したコマンドは、原因を直してからもう一度試せます。
+      [/queues create[\s\S]*もう一度試します.*: $/, ''],
+      [/R2 を使えるようにする[\s\S]*あとで行うときは s と入力して Enter）: $/, () => edit({ r2Enabled: true })],
+      [/Webhook の URL.*: $/, 'https://hooks.example.test/secret-path'],
+      [/通知を受け取るメールアドレス.*: $/, 'oncall@example.org'],
+      [/送信元のアドレス.*: $/, ''],
+      [/アプリのリダイレクト URI.*: $/, 'https://app.example.test/callback'],
+      [/からの呼び出しを許可しますか.*: $/, 'y'],
+      [/利用者の ID.*: $/, ''],
+      [/パスワード: $/, PASSWORD],
+      [/もう一度）: $/, PASSWORD],
+    ],
+  })
+  assert.equal(status, 0, output)
+  assert.deepEqual(unanswered, [])
+  assert.match(output, /ada\.ns\.example/)
+  assert.match(output, /構築は済みました。残っている作業はありません。/)
+
+  const state = cfState(files)
+  assert.equal(Object.keys(state.workers).length, 5)
+  assert.deepEqual(state.vectorize.map(index => index.vectors), [1, 20, 0])
+  assert.deepEqual(state.sendingDomains.map(domain => domain.name), ['example.test'])
+  assert.equal(state.queues.length, 3)
+  assert.equal(state.alertPolicies[0].mechanisms.email[0].id, 'oncall@example.org')
+  const saved = readFileSync(files.envFile, 'utf8')
+  for (const line of ["RAG_ZONE='example.test'", "RAG_MTLS='on'", "CLOUDFLARE_ACCOUNT_ID='account-1'", "RAG_CORS_ORIGINS='https://app.example.test'", "RAG_FIRST_USER_ID='admin'", "RAG_ALERT_EMAIL_FROM='rag-monitor@example.test'"]) assert.ok(saved.includes(line), line)
+  assertNoSecrets(files, { 画面: output, 'cf の引数': readFileSync(files.cfLog, 'utf8'), 'production.env': saved })
+  assert.ok(!output.includes('bad-token') && !saved.includes('bad-token'))
+
+  // もう一度実行しても、何も変わりません。
+  clearLog(files)
+  const again = run(files, 'setup.sh', ['--yes'])
+  assert.equal(again.status, 0, again.output)
+  assert.deepEqual(changingCommands(files), [])
 })
