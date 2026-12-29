@@ -1,0 +1,7 @@
+{
+  "extends": "../../workers/tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["index.ts"]
+}

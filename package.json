@@ -5,9 +5,10 @@
   "engines": { "node": ">=22.18.0" },
   "packageManager": "pnpm@11.25.0",
   "scripts": {
-    "check": "pnpm --filter \"./workers/*\" run check",
+    "check": "pnpm --filter \"./workers/*\" --filter \"./samples/*\" run check",
     "test": "pnpm --filter \"./workers/*\" run test",
     "build": "pnpm --filter \"./workers/*\" run build",
-    "test:production": "node --disable-warning=ExperimentalWarning --test scripts/production/test/*.test.mjs"
+    "test:production": "node --disable-warning=ExperimentalWarning --test scripts/production/test/*.test.mjs",
+    "sample": "node --env-file-if-exists=production.env samples/client/index.ts"
   }
 }

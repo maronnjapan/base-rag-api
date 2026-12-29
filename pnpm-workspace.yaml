@@ -1,6 +1,7 @@
 packages:
   - "."
   - "workers/*"
+  - "samples/*"
 
 allowBuilds:
   esbuild: true

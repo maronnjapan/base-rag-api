@@ -77,6 +77,7 @@ python3 .agents/skills/yomiyasu/scripts/yomiyasu_lint.py <ファイルのパス>
 | `workers/api/scripts/` | 資料を分割し、ベクトルを計算して、登録するデータを作るスクリプト。`setup.sh` が実行する。デプロイしない |
 | `workers/shared/` | 5 つの Worker が共有するコード。Worker の間の呼び出しの形と台帳の上限は `contracts.ts`、Worker とリソースの名前は `stack.ts` にある |
 | `workers/e2e/` | Worker をつないだテスト。デプロイしない |
+| `samples/client/` | API の動作を確かめるための、サンプルのクライアント。利用者がログインし、DPoP の署名を付けて質問を送る。`pnpm sample` で実行する。デプロイしない |
 | `scripts/production/` | `setup.sh` の各手順（`steps/`）、運用の指示を送るスクリプト（`control.sh`）、署名鍵を入れ替えるスクリプト（`rotate-signing-key.sh`） |
 | `docs/本番構成/` | 本番用の構成の資料。構成、構築の手順、運用の操作を説明する |
 | `docs/現行実装/` | 資料の登録と質問への回答の処理を、`workers/api` のコードに沿って説明する |
