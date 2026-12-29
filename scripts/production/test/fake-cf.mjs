@@ -26,7 +26,6 @@ function fail(message, code = 1) {
 const DEFAULT_STATE = {
   signedIn: true,
   accounts: [{ id: 'account-1', name: 'テスト用のアカウント' }],
-  workersPaid: true,
   zones: [],
   d1: [],
   queues: [],
@@ -150,9 +149,6 @@ const workerNameOf = dir => `${process.env.RAG_STACK_PREFIX || 'rag'}-${basename
 switch (true) {
   case path === 'accounts list':
     out(state.accounts)
-    break
-  case path === 'accounts subscriptions get':
-    out(state.workersPaid ? [{ id: 'subscription-1', rate_plan: { id: 'workers_paid', public_name: 'Workers Paid' } }] : [])
     break
 
   case path === 'zones list':

@@ -4,7 +4,7 @@
 // 設定ファイル、シークレットの保管ファイル、作業の記録は、テストごとの一時フォルダーに作ります。
 // `cf build` だけは本物を実行するので、workers/*/.cloudflare/ のビルドの結果が書き換わります。
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -105,7 +105,7 @@ test('--list と --help は、設定がなくても表示できる', () => {
   const files = environment({ settings: null })
   const list = run(files, 'setup.sh', ['--list'])
   assert.equal(list.status, 0)
-  for (const id of ['prereq', 'settings', 'signin', 'plan', 'zone', 'd1', 'queues', 'r2', 'vectorize', 'ai-gateway', 'turnstile', 'secrets', 'alert-email', 'register', 'waf', 'rate-limit', 'deploy', 'mtls', 'spend', 'verify', 'summary']) {
+  for (const id of ['prereq', 'settings', 'signin', 'zone', 'd1', 'queues', 'r2', 'vectorize', 'ai-gateway', 'turnstile', 'secrets', 'alert-email', 'register', 'waf', 'rate-limit', 'deploy', 'mtls', 'spend', 'verify', 'summary']) {
     assert.match(list.stdout, new RegExp(`\\b${id}\\b`))
   }
   for (const script of ['setup.sh', 'control.sh', 'rotate-signing-key.sh']) {
@@ -119,11 +119,9 @@ test('--list と --help は、設定がなくても表示できる', () => {
 test('--dry-run は、サインインしていなくても全部の予定を表示し、何も作らない', () => {
   const files = environment({ state: { signedIn: false }, settings: null })
   const result = run(files, 'setup.sh', ['--dry-run'])
-  // 手作業（Workers Paid の契約など）が残るので、終了コードは 3 です。
-  assert.equal(result.status, 3, result.output)
+  assert.equal(result.status, 0, result.output)
   assert.match(result.stdout, /--dry-run なので実行しません: cf d1 create --name rag-auth/)
   assert.match(result.stdout, /予定: Worker rag-monitor（デプロイ）/)
-  assert.match(result.stdout, /手作業が必要です: Workers Paid を契約する/)
   assert.ok(!existsSync(files.envFile))
   assert.ok(!existsSync(files.stateDir))
   assert.deepEqual(changingCommands(files), [])
@@ -146,19 +144,13 @@ test('サインインしていないと、サインインのしかたを案内�
   assert.match(result.output, /--from signin/)
 })
 
-test('Workers Paid とゾーンは、済むまで先へ進まない', () => {
-  const noPlan = environment({ state: { workersPaid: false } })
-  const first = run(noPlan, 'setup.sh', ['--yes'])
-  assert.equal(first.status, 3)
-  assert.match(first.output, /--done workers-paid --from plan/)
-  assert.deepEqual(changingCommands(noPlan), [])
-
-  const pendingZone = environment({ state: { zones: [{ ...ZONE, status: 'pending' }] } })
-  const second = run(pendingZone, 'setup.sh', ['--yes'])
-  assert.equal(second.status, 3)
-  assert.match(second.output, /ada\.ns\.example/)
-  assert.match(second.output, /--from zone/)
-  assert.deepEqual(changingCommands(pendingZone), [])
+test('ゾーンが有効になるまで、先へ進まない', () => {
+  const files = environment({ state: { zones: [{ ...ZONE, status: 'pending' }] } })
+  const result = run(files, 'setup.sh', ['--yes'])
+  assert.equal(result.status, 3)
+  assert.match(result.output, /ada\.ns\.example/)
+  assert.match(result.output, /--from zone/)
+  assert.deepEqual(changingCommands(files), [])
 })
 
 test('ほかのカスタムルールと合わせて上限を超えるときは、ルールを作らずに止まる', () => {
@@ -465,21 +457,17 @@ test('入力がそろっていない構築は、できる所まで進めて、�
   assert.deepEqual(changingCommands(files).map(command => command.split(' ').slice(0, 4).join(' ')), ['vectorize vectors upsert oss-docs'])
 })
 
-test('収集元のファイルがなければ、Git リポジトリから取得する', () => {
+test('収集元のディレクトリにファイルがなければ、指定のしかたを案内し、埋め込みを計算しない', () => {
   const files = environment({ data: false })
-  const repository = sourcesOf(files)
-  const git = (...args) => execFileSync('git', ['-C', repository, '-c', 'user.name=test', '-c', 'user.email=test@example.test', ...args], { stdio: 'ignore' })
-  git('init')
-  git('add', '.')
-  git('commit', '-m', 'sample')
-  const sourceDir = join(files.dir, 'repositories/sample')
-  const extra = { RAG_PRODUCTION_SOURCE_DIR: sourceDir, RAG_SOURCE_REPOSITORY: join(files.dir, 'missing') }
-  const missing = run(files, 'setup.sh', ['--yes', '--step', 'vectorize'], extra)
+  files.env.RAG_PRODUCTION_SOURCE_DIR = join(files.dir, 'sources')
+  const missing = run(files, 'setup.sh', ['--yes', '--step', 'vectorize'])
   assert.equal(missing.status, 3, missing.output)
-  assert.match(missing.stdout, /取得できませんでした/)
-  assert.ok(!existsSync(sourceDir))
-  const cloned = run(files, 'setup.sh', ['--yes', '--step', 'vectorize'], { ...extra, RAG_SOURCE_REPOSITORY: repository })
-  assert.equal(cloned.status, 0, cloned.output)
+  assert.match(missing.stdout, /収集元のディレクトリにファイルがありません: .*sources\n[\s\S]*rag\.config\.ts の root/)
+  assert.ok(!existsSync(files.env.RAG_PRODUCTION_SOURCE_DIR))
+  assert.ok(!readLog(files).some(entry => entry.argv[0] === 'ai'))
+  sourcesOf(files)
+  const ready = run(files, 'setup.sh', ['--yes', '--step', 'vectorize'])
+  assert.equal(ready.status, 0, ready.output)
   assert.deepEqual(cfState(files).vectorize.map(index => index.vectors), [1, 20, 0])
 })
 
@@ -512,9 +500,9 @@ test('端末では、設定がない状態から 1 回の実行で、質問に�
   const files = environment({
     settings: null,
     data: false,
-    state: { signedIn: false, workersPaid: false, zones: [], zoneActivatesAfter: 3, r2Enabled: false, failOnce: ['queues create'], failures: ['ai-gateway gateways update'] },
+    state: { signedIn: false, zones: [], zoneActivatesAfter: 3, r2Enabled: false, failOnce: ['queues create'], failures: ['ai-gateway gateways update'] },
   })
-  files.env.RAG_PRODUCTION_SOURCE_DIR = sourcesOf(files)
+  files.env.RAG_PRODUCTION_SOURCE_DIR = join(files.dir, 'sources')
   files.env.RAG_POLL_SECONDS = '1'
   const edit = change => writeFileSync(files.cfState, JSON.stringify({ ...cfState(files), ...change }))
   const { status, output, unanswered } = await runInTerminal(['bash', join(scripts, 'setup.sh')], {
@@ -527,14 +515,13 @@ test('端末では、設定がない状態から 1 回の実行で、質問に�
       [/サインインの方法の番号.*: $/, '2'],
       [/API トークン（入力した文字は表示されません）: $/, 'bad-token'],
       [/確かめられませんでした[\s\S]*サインインの方法の番号.*: $/, '1'],
-      // 契約を確かめられないときは、済んでいることを利用者に尋ねます。
-      [/Workers Paid を契約する[\s\S]*あとで行うときは s と入力して Enter）: $/, ''],
-      [/操作が済んでいるなら y.*: $/, 'y'],
       // ゾーンは、ネームサーバーを切り替えたあと、何も入力しなくても、有効になると先へ進みます。
       [/Cloudflare に追加しますか.*: $/, ''],
       // 失敗したコマンドは、原因を直してからもう一度試せます。
       [/queues create[\s\S]*もう一度試します.*: $/, ''],
       [/R2 を使えるようにする[\s\S]*あとで行うときは s と入力して Enter）: $/, () => edit({ r2Enabled: true })],
+      // 収集元のディレクトリは、利用者が rag.config.ts で指定します。
+      [/収集元のディレクトリにファイルがありません[\s\S]*保存したら Enter キーを押してください.*: $/, () => { sourcesOf(files); return '' }],
       [/Webhook の URL.*: $/, 'https://hooks.example.test/secret-path'],
       [/通知を受け取るメールアドレス.*: $/, 'oncall@example.org'],
       [/送信元のアドレス.*: $/, ''],
@@ -566,4 +553,25 @@ test('端末では、設定がない状態から 1 回の実行で、質問に�
   const again = run(files, 'setup.sh', ['--yes'])
   assert.equal(again.status, 0, again.output)
   assert.deepEqual(changingCommands(files), [])
+})
+
+test('端末では、済んだことをスクリプトから確かめられない手作業を、利用者の答えで済んだと記録する', { skip: !hasTerminal && 'util-linux の script がありません' }, async () => {
+  const files = environment({
+    settings: ["RAG_ZONE='example.test'", "RAG_MTLS='on'", "RAG_SPEND_ALERT_EMAIL='billing@example.test'"],
+    state: { failures: ['alerting policies create'] },
+  })
+  const { status, output, unanswered } = await runInTerminal(['bash', join(scripts, 'setup.sh'), '--step', 'spend'], {
+    cwd: root,
+    env: files.env,
+    answers: [
+      [/alerting policies create[\s\S]*あとで行うときは s と入力して Enter）: $/, ''],
+      [/操作が済んでいるなら y.*: $/, 'y'],
+    ],
+  })
+  assert.equal(status, 0, output)
+  assert.deepEqual(unanswered, [])
+  // 記録が残るので、次の実行では案内されません。
+  const again = run(files, 'setup.sh', ['--yes', '--step', 'spend'])
+  assert.equal(again.status, 0, again.output)
+  assert.ok(!again.output.includes('手作業が必要です'), again.output)
 })

@@ -8,6 +8,7 @@
 #
 # 端末から 1 回実行すれば、構築が済むまで進みます。値の入力や手での操作が必要な所では、
 # 目的、開くページ、操作を表示し、入力されるか操作が済むのを待ってから、続きへ進みます。
+# Cloudflare のアカウントは、Workers Paid を契約済みである前提です。契約しているかどうかは確かめません。
 # 何度実行しても、同じ結果になります。すでにあるものは作り直しません。
 #
 # 終了コード
@@ -31,7 +32,6 @@ STEPS=(
   'prereq|必要なコマンドを確かめる'
   'settings|設定を確かめる'
   'signin|Cloudflare にサインインしているかを確かめる'
-  'plan|Workers Paid を契約しているかを確かめる'
   'zone|ゾーンが有効かを確かめる'
   'd1|D1 データベースを作り、テーブルを作る'
   'queues|Queue を作る'
@@ -55,14 +55,15 @@ STEPS=(
 BASE_STEPS=(prereq settings signin)
 
 # --done で指定できる手作業の ID です。スクリプトから確かめられない手作業だけを並べています。
-DONE_IDS=(workers-paid r2-lock r2-lifecycle alert-email spend-alert budget-alert)
+DONE_IDS=(r2-lock r2-lifecycle alert-email spend-alert budget-alert)
 
 usage() {
   cat <<'USAGE'
 使い方: bash scripts/production/setup.sh [オプション]
 
 本番の構成（5 つの Worker と、Worker が使うリソース）を Cloudflare に構築します。
-端末から 1 回実行すれば、構築が済むまで進みます。先に用意しておくファイルや設定はありません。
+Workers Paid を契約済みの Cloudflare アカウントで使います。契約しているかどうかは確かめません。
+端末から 1 回実行すれば、構築が済むまで進みます。ほかに先に用意しておくファイルや設定はありません。
 値の入力や手での操作が必要な所では、案内を表示し、済むのを待ってから続きへ進みます。
 途中でやめても、もう一度実行すると、済んでいる所を飛ばして続きから進みます。
 

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, globSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, globSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { basename, join, sep } from 'node:path'
 import { RecursiveCharacterTextSplitter } from '@langchain/textsplitters'
 import type { Hit } from '../src/config.ts'
@@ -17,6 +17,10 @@ function sections(path: string, text: string) {
   if (/\.([cm]?[jt]s|[jt]sx)$/i.test(path)) return splitCode(path, text)
   return [text]
 }
+
+/** 収集元のディレクトリに、ファイルが 1 つ以上あるか。 */
+export const hasSources = (root: string) =>
+  Boolean(statSync(root, { throwIfNoEntry: false })?.isDirectory() && readdirSync(root).length)
 
 /** root が Git リポジトリなら、出典として HEAD の SHA を返す。本文は常にディレクトリ上のファイルから読む。 */
 function headCommit(root: string) {

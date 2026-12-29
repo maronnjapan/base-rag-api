@@ -259,7 +259,6 @@ node_is_ready() {
 }
 openssl_is_ready() { command -v openssl >/dev/null 2>&1; }
 curl_is_ready() { command -v "$CURL_BIN" >/dev/null 2>&1; }
-git_is_ready() { git --version >/dev/null 2>&1; }
 
 ensure_tools() {
   ensure_tool 'Node.js 22.18 以上' node_is_ready node https://nodejs.org/ 'このスクリプトは、TypeScript のファイルを Node.js でそのまま読み込みます。'
@@ -593,6 +592,7 @@ manual_mark_done() {
 #
 #   端末では、済むまで待ってから先へ進みます。待つあいだも、確かめる関数を一定の間隔で呼び、済んだら自動で進みます。
 #   blocking は、済むまで先へ進めない手作業です。端末でなければ、その場で終了コード 3 で止まります。
+#     もう一度実行したときに済んだことが分かるように、スクリプトから確かめられる手作業だけに使います。
 #   later は、あとで行ってもよい手作業です。残っていることを記録して先へ進み、最後に終了コード 3 で終わります。
 #   結果は MANUAL_RESULT（done か pending）に入ります。
 MANUAL_RESULT=''
@@ -624,7 +624,7 @@ manual_step() {
 
   MANUAL_RESULT=pending
   MANUAL_ITEMS+=("$id|$title")
-  if [[ "$kind" == blocking ]]; then stop_for_manual "$id" "$title" "$check" "$uncertain"; fi
+  if [[ "$kind" == blocking ]]; then stop_for_manual "$title"; fi
   return 0
 }
 
@@ -675,16 +675,10 @@ wait_for_manual() {
 
 # 済むまで先へ進めない手作業が残っているときに、続きから実行する方法を表示して、終了コード 3 で止まります。
 stop_for_manual() {
-  local id="$1" title="$2" check="$3" uncertain="${4:-0}"
   {
-    printf '\n手作業が残っているので、ここで止まります: %s\n' "$title"
+    printf '\n手作業が残っているので、ここで止まります: %s\n' "$1"
     printf '上の案内の操作を済ませてから、次のコマンドで続きから実行してください。\n'
-    if [[ -n "$check" && $uncertain -eq 0 ]]; then
-      printf '  %s --from %s\n' "$SETUP_COMMAND" "$CURRENT_STEP"
-    else
-      printf '  %s --done %s --from %s\n' "$SETUP_COMMAND" "$id" "$CURRENT_STEP"
-      printf 'この手作業は、済んでいてもスクリプトから確かめられないことがあります。--done %s は、操作を済ませたことをスクリプトに伝える指定です。\n' "$id"
-    fi
+    printf '  %s --from %s\n' "$SETUP_COMMAND" "$CURRENT_STEP"
   } >&2
   exit 3
 }

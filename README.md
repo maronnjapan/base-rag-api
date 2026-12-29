@@ -10,7 +10,7 @@
 | 本番用の構成。認証、予算の管理、監査記録、監視を加えた 5 つの Worker | `workers/`、`scripts/production/` | [本番構成の資料](./docs/README.md#本番構成) |
 
 本番用の構成は、Cloudflare のゾーン Free と Workers Paid で運用します。
-端末で `bash scripts/production/setup.sh` を 1 回実行すると、リソースの作成から Worker のデプロイ、公開した URL の確認までが順に進みます。
+Workers Paid を契約済みのアカウントを使い、端末で `bash scripts/production/setup.sh` を 1 回実行すると、リソースの作成から Worker のデプロイ、公開した URL の確認までが順に進みます。
 値の入力や手での操作が必要な所では、スクリプトが案内を表示し、済むのを待ってから続きへ進みます。
 構成を決めた理由は [01　本番構成と、その構成にした理由](./docs/本番構成/01_構成と選んだ理由.md)、構築の手順は [02　構築の手順](./docs/本番構成/02_構築の手順.md)、公開したあとの操作は [03　運用の操作](./docs/本番構成/03_運用の操作.md) にあります。
 もとにした設計は、[00　まず読む図解 PDF（全 13 ページ）](./docs/Cloudflare本番設計/00_まず読む_Cloudflare本番設計.pdf) と [01　全体像と目次](./docs/Cloudflare本番設計/01_全体像と目次.md) で確認できます。
@@ -122,7 +122,7 @@ SPEC が Hono のリポジトリを例に使っているので、同梱の設定
 | --- | --- |
 | Node.js 22.18 以降 | 登録のコマンドと Wrangler の実行。登録のコマンドは、TypeScript のファイルを Node.js で直接実行する。Node.js がこの機能を標準で有効にしているのは、22.18 以降である |
 | pnpm | Node.js のパッケージマネージャー。`pnpm run index` などのコマンドの実行に使う。`setup.sh` だけを実行するときは無くてもよい。無いときは、`setup.sh` が `npx` で取得して、依存パッケージのインストールに使う |
-| Git | このリポジトリと、Hono のリポジトリの取得 |
+| Git | このリポジトリの取得。同梱の設定のまま試すときは、Hono のリポジトリの取得にも使う |
 | Bash | セットアップのスクリプト `setup.sh` の実行。Windows では、WSL（Windows の中で Linux を動かす機能）か Git Bash（Git for Windows に付属する Bash）を使う |
 | Cloudflare のアカウント | Cloudflare Workers、Vectorize、Workers AI の利用。SPEC §10 は、Workers Paid プラン（Cloudflare Workers の有料プラン）を契約済みであることを前提にしている。無料プランで動くかは確かめていない |
 | Vercel AI Gateway の API キー | Jev の呼び出し。作り方は、`setup.sh` が入力を求めるときに表示する |
@@ -143,7 +143,6 @@ glob では、`*` は `/` を含まない任意の文字列に、`**` は 0 個�
 | --- | --- | --- |
 | `name` | プロジェクト名。Worker の名前と、Vectorize に作る Index の名前の一部になる | `oss` |
 | `root` | 収集元のディレクトリ。絶対パスか、`rag.config.ts` があるディレクトリからの相対パスで書く | `repositories/hono` |
-| `repository` | 収集元のディレクトリにファイルが 1 つも無いときに、`setup.sh` が取得する Git リポジトリの URL。書かなくてもよい | `https://github.com/honojs/hono.git` |
 | `include` | 収集するファイルを表す glob の配列。`root` からの相対パスと照合する | `**/*.{md,mdx,ts,tsx,js,jsx,mts,cts,mjs,cjs}` |
 | `exclude` | 収集しないファイルを表す glob の配列。`include` に一致したファイルも、`exclude` に一致すれば収集しない | `**/{node_modules,dist,build,vendor}/**` と `**/*.min.js` |
 | `indexes` | Index の一覧。キーが Index の名前で、値は、その Index を検索する必要があるかを Jev に判定させる問いの文 | `docs`、`source`、`tests` の 3 つ |
@@ -193,16 +192,23 @@ Worker の名前と、Vectorize に作る Index の名前は、`name` と Index 
 
 ## セットアップからデプロイまで
 
-### 1. このリポジトリを取得する
+### 1. 収集元のディレクトリを指定する
+
+このリポジトリを取得します。
 
 ```bash
 git clone https://github.com/maronnjapan/base-rag-api.git
 cd base-rag-api
 ```
 
-同梱の設定のまま試す場合は、このまま手順 2 に進みます。
-収集元のディレクトリにする Hono のリポジトリは、`setup.sh` が取得します。
-別のディレクトリを収集元のディレクトリにする場合は、「設定ファイル rag.config.ts の項目」の節に従って `rag.config.ts` を書き換えてから、手順 2 に進みます。
+検索の対象にする資料を置いたディレクトリを、`rag.config.ts` の `root` に書きます。
+集めるファイルと保存先の Index も資料に合わせて変えるときは、「設定ファイル rag.config.ts の項目」の節に従って書き換えます。
+
+同梱の設定のまま試す場合は `rag.config.ts` を書き換えずに、Hono のリポジトリを `repositories/hono` に取得します。
+
+```bash
+git clone https://github.com/honojs/hono.git repositories/hono
+```
 
 ### 2. setup.sh を実行する
 
@@ -216,7 +222,7 @@ cd base-rag-api
 | 順 | 処理 | 利用者の操作 |
 | --- | --- | --- |
 | 1 | Wrangler が Cloudflare にログインしているかを調べ、ログインしていなければ `wrangler login` を実行する。`wrangler login` はブラウザーを開く | 開いたページで、Cloudflare のアカウントの操作を Wrangler に許可する。使えるアカウントが複数あるときは、番号で選ぶ |
-| 2 | 収集元のディレクトリにファイルが無ければ、設定ファイルの `repository` に書いた Git リポジトリの最新のコミットを取得する | `repository` を書いていないときと、取得できなかったときは、ファイルを置くか、Git リポジトリの URL を入力する |
+| 2 | `rag.config.ts` の `root` に書いたディレクトリに、ファイルがあることを確かめる | ファイルが無いときは、案内に従って `root` を書き換え、Enter キーを押す |
 | 3 | Wrangler の設定ファイル `wrangler.jsonc` を書き出し、設定にある Index のうち、Vectorize にまだ無いものを作成する | なし |
 | 4 | Worker に渡す API キーをそろえ、`.dev.vars` に保存する。入力された API キーは、そのサービスに問い合わせて、受け付けられるかを確かめる | Vercel AI Gateway と Anthropic の API キーを作り、入力する |
 | 5 | ファイルをチャンクに分割し、Workers AI で Embedding する | Wrangler の認証情報で Workers AI を呼び出せないときだけ、Workers AI の API トークンを作り、入力する |
@@ -230,7 +236,7 @@ Worker に渡す設定値は Index の一覧、`llm.mode` の値、2 つの LLM 
 5 の Embedding には Workers AI の料金がかかります。
 Embedding に使うモデル `@cf/baai/bge-m3` の料金は、入力 100 万トークン（モデルが文章を数える単位）ごとに 0.012 USD で、アカウントごとに 1 日の無料枠があります（[Workers AI の料金](https://developers.cloudflare.com/workers-ai/platform/pricing/)）。
 Hono のリポジトリでコミット `717dc17`（タグ `v4.13.23`）をチェックアウトした状態で実行すると、チャンクの件数は、`docs` が 96 件、`source` が 2878 件、`tests` が 2289 件になります。
-`setup.sh` は最新のコミットを取得するので、件数はこの例と一致しないことがあります。
+手順 1 の `git clone` は最新のコミットを取得するので、件数はこの例と一致しないことがあります。
 
 すべての処理が終わると、API の URL と、質問を送るコマンドが表示されます。
 デプロイした Worker はチャンクの本文を Vectorize から読み、手元のマシンにあるファイルを読みません。
@@ -246,8 +252,8 @@ Hono のリポジトリでコミット `717dc17`（タグ `v4.13.23`）をチェ
 - 前回と ID が違うチャンクだけを Embedding する。
   ID は収集元のディレクトリの名前、ファイルのパス、チャンクの本文の 3 つから計算している。
 - ベクトルは、送る内容が前回と違う Index にだけ送る。
-- 収集元のディレクトリにファイルがあれば、Git リポジトリを取得し直さない。
-  最新のファイルを登録するには、`git -C repositories/hono pull` のように、収集元のディレクトリを更新してから実行する。
+- 前に登録した資料のベクトルは、`root` を別のディレクトリに変えても、Vectorize から削除しない。
+  取り除く方法は「登録し直すときの注意」の節で説明する。
 
 #### 秘密の値を保存するファイル
 
@@ -496,7 +502,6 @@ export default defineConfig({
   `llm.claude` の値は使わない。
 
 `rag.config.ts` を書き換えたあとは、`tools/rag/` で `./setup.sh` を実行します。
-収集元のディレクトリにはファイルがあるので、Git リポジトリの取得は行われません。
 
 `classify` が `indexes` に無い名前を返すと、`pnpm run index` はエラーを表示して終了します。
 この例のように、`classify` の中に Index 名を文字列で直接書いている場合は、`pnpm check` も、この誤りを報告します。
@@ -591,6 +596,7 @@ DPoP の検証に使うリクエストの内容は、HTTP メソッド、URL、`
 - ファイルの変更によって本文が変わったチャンクは、新しい ID で追加される。
   変更前の本文から作ったチャンクは、Vectorize から削除されずに残る。
 - 削除したファイルから作ったチャンクも、Vectorize から削除されずに残る。
+  `root` を別のディレクトリに変えたときは、前のディレクトリから作ったすべてのチャンクが残る。
 
 変更前のチャンクと、削除したファイルのチャンクが残るのは、登録がベクトルの追加と置き換えだけを行い、削除を行わないからです。
 SPEC §49 は、不要になったチャンクの削除を、未実装の項目として挙げています。

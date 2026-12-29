@@ -1,6 +1,6 @@
 // API が検索する資料のデータ（インデックスごとの NDJSON）を作ります。
 //
-//   node build-vectors.mjs sources <リポジトリの直下>  収集元のファイルがなければ、Git リポジトリから取得します
+//   node build-vectors.mjs sources <リポジトリの直下>  rag.config.ts の root で指定したディレクトリに、ファイルがあることを確かめます
 //   node build-vectors.mjs build <リポジトリの直下>    ファイルを分割し、Workers AI で埋め込みを計算して書き出します
 //
 // 分割と書き出しは、開発用の構成と同じ処理（app/scripts/）を使います。
@@ -10,7 +10,6 @@
 //   BUILD_CF_BIN、BUILD_CF_CWD   Workers AI を呼び出す cf コマンドと、実行するフォルダー
 //   WORKERS_AI_API_TOKEN         あれば、cf の代わりに REST API を、このトークンで呼び出します
 //   CLOUDFLARE_ACCOUNT_ID        REST API で使うアカウントの ID
-//   RAG_SOURCE_REPOSITORY        rag.config.ts の repository の代わりに使う、取得元の URL
 //   RAG_PRODUCTION_SOURCE_DIR、RAG_PRODUCTION_DATA_DIR  収集元と書き出す先の場所（テスト用）
 //
 // 終了コード 4 は、Workers AI を呼び出せなかったことを表します。
@@ -26,7 +25,7 @@ if (!['sources', 'build'].includes(command) || !root) {
 }
 
 const load = path => import(pathToFileURL(join(root, path)).href)
-const [{ resolveConfig }, { default: ragConfig }, { hasSources, cloneSources }] = await Promise.all([load('app/scripts/config.ts'), load('rag.config.ts'), load('app/scripts/sources.ts')])
+const [{ resolveConfig }, { default: ragConfig }, { hasSources, splitFiles }] = await Promise.all([load('app/scripts/config.ts'), load('rag.config.ts'), load('app/scripts/split.ts')])
 const resolved = resolveConfig(ragConfig, root)
 const config = {
   ...resolved,
@@ -39,20 +38,12 @@ if (command === 'sources') {
     console.log(`  収集元: ${config.root}`)
     process.exit(0)
   }
-  const repository = env.RAG_SOURCE_REPOSITORY || config.repository
-  if (!repository) {
-    console.log(`  収集元のファイルがありません: ${config.root}`)
-    process.exit(1)
-  }
-  console.log(`  ${repository} を ${config.root} に取得します。`)
-  if (cloneSources(repository, config.root)) process.exit(0)
-  console.log(`  取得できませんでした。URL と、リポジトリを読む権限を確かめてください: ${repository}`)
+  console.log(`  収集元のディレクトリにファイルがありません: ${config.root}`)
   process.exit(1)
 }
 
-const [{ buildIndexes }, { splitFiles }, { embedWith, withRetry, AuthError, TemporaryError }, { CONFIG }] = await Promise.all([
+const [{ buildIndexes }, { embedWith, withRetry, AuthError, TemporaryError }, { CONFIG }] = await Promise.all([
   load('app/scripts/index.ts'),
-  load('app/scripts/split.ts'),
   load('app/scripts/cloudflare.ts'),
   load('app/src/config.ts'),
 ])

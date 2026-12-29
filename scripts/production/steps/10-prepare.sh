@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 #
-# 準備の手順です。必要なコマンド、設定、サインイン、プラン、ゾーンを確かめます。
+# 準備の手順です。必要なコマンド、設定、サインイン、ゾーンを確かめます。
 # setup.sh が読み込みます。単体では実行しません。
 
 # 本番にデプロイする Worker です。この順にデプロイします。
@@ -225,7 +225,7 @@ step_signin() {
   else
     if [[ $INTERACTIVE -ne 1 ]]; then signin_guide; fi
     MANUAL_ITEMS+=('signin|Cloudflare にサインインする')
-    stop_for_manual signin 'Cloudflare にサインインする' cf_signed_in
+    stop_for_manual 'Cloudflare にサインインする'
   fi
   note 'Cloudflare にサインインしています。'
 
@@ -289,44 +289,6 @@ choose_account() {
     return 0
   fi
   stop_for_setting CLOUDFLARE_ACCOUNT_ID '操作する Cloudflare のアカウントの ID。上の一覧のかっこの中の値' 'アカウントの ID'
-}
-
-# ------------------------------------------------------------
-# plan: Workers Paid を契約しているかを確かめる
-# ------------------------------------------------------------
-
-# 契約の一覧に Workers Paid があるかどうかを調べます。API の応答の形は確かめられていないので、名前で探します。
-plan_is_paid() {
-  cf_read accounts subscriptions get || return 1
-  json_true "$CF_OUT" 'rows.some(row => /workers[ _-]?paid/i.test(JSON.stringify(row)))'
-}
-
-step_plan() {
-  if manual_is_done workers-paid; then
-    kept 'Workers Paid（契約済みと記録されています）'
-    return 0
-  fi
-  if can_lookup && plan_is_paid; then
-    kept 'Workers Paid（契約を確かめました）'
-    return 0
-  fi
-  manual_step workers-paid blocking '?plan_is_paid' 'Workers Paid を契約する' \
-    'この構成の Worker は、Workers の有料プラン（Workers Paid）で動かします。
-無料プランでは、1 回のリクエストで使える CPU 時間が 10 ミリ秒までです。
-この構成の Worker は、パスワードの照合のように、それより長い CPU 時間を使う処理を行います。
-そのため、CPU 時間の上限を、認可サーバーは 1,000 ミリ秒、API は 2,000 ミリ秒に設定しています。
-料金は、アカウントごとに月 5 USD からです。
-  上限の出典: https://developers.cloudflare.com/workers/platform/limits/
-  料金の出典: https://developers.cloudflare.com/workers/platform/pricing/' \
-    'プランを購入するには、支払い方法を登録し、本人が購入を確定する必要があります。
-スクリプトが代わりに行うことはできません。' \
-    'https://dash.cloudflare.com/?to=/:account/workers-and-pages' \
-    '1. 上のページを開きます。
-2. プランを変更する項目を開き、Workers Paid を選びます。
-3. 支払い方法を登録し、購入を確定します。
-画面の項目の名前は、変わることがあります。見つからないときは、料金の出典のページを見てください。' \
-    'スクリプトが cf accounts subscriptions get で契約を調べます。
-契約済みのときも、契約を見つけられないことがあります。そのときは、契約済みであることをスクリプトに伝えてください。'
 }
 
 # ------------------------------------------------------------

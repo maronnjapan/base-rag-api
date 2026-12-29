@@ -6,8 +6,6 @@ export type RagConfig<K extends string = string> = {
   name: string
   /** 収集元のディレクトリ。絶対パスか、rag.config.ts があるディレクトリからの相対パス。 */
   root: string
-  /** 収集元のディレクトリがまだ無いときに、setup.sh が取得する Git リポジトリの URL。ファイルを自分で置くなら省く。 */
-  repository?: string
   /** 収集するファイル。root からの glob で、ディレクトリ・個別のファイル・拡張子を指定する。 */
   include: string[]
   /** 収集しないファイル。root からの glob。 */

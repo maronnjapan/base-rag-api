@@ -43,7 +43,6 @@ require() {
 }
 require 'Node.js 22.18 以上' https://nodejs.org/ \
   "node -e 'const [a, b] = process.versions.node.split(\".\"); process.exit(a > 22 || (a == 22 && b >= 18) ? 0 : 1)'"
-require Git https://git-scm.com/downloads 'git --version'
 
 # pnpm が無ければ、package.json の packageManager に書いたバージョンを npx で使う。
 if command -v pnpm >/dev/null 2>&1; then

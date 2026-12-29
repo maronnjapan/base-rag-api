@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
@@ -9,7 +10,7 @@ import { loadConfig, wranglerConfig } from './config.ts'
 import { readEnvFile, writeEnvValue } from './env-file.ts'
 import { buildIndexes } from './index.ts'
 import { ask, askHidden, confirm, interactive } from './prompt.ts'
-import { cloneSources, hasSources } from './sources.ts'
+import { hasSources } from './split.ts'
 import { forgetUpload, uploadIndexes } from './upload.ts'
 
 /*
@@ -19,7 +20,7 @@ import { forgetUpload, uploadIndexes } from './upload.ts'
  */
 
 const deploying = !process.argv.includes('--no-deploy')
-const TITLES = ['Cloudflare にサインインする', '収集元のディレクトリを用意する', '設定ファイルと Index を作る', 'API キーを用意する', '資料を Embedding する', 'ベクトルを Vectorize に送る', ...(deploying ? ['Worker をデプロイする', '質問を送って確かめる'] : [])]
+const TITLES = ['Cloudflare にサインインする', '収集元のディレクトリを確かめる', '設定ファイルと Index を作る', 'API キーを用意する', '資料を Embedding する', 'ベクトルを Vectorize に送る', ...(deploying ? ['Worker をデプロイする', '質問を送って確かめる'] : [])]
 
 const say = (text = '') => console.log(text)
 const note = (...lines: string[]) => lines.forEach(line => console.log(`  ${line}`))
@@ -88,20 +89,18 @@ async function signIn(): Promise<string> {
   return account.id
 }
 
-/** 収集元のディレクトリにファイルが無ければ、Git リポジトリを取得するか、利用者がファイルを置くのを待つ。 */
-async function prepareSources() {
-  const shown = relative(process.cwd(), config.root) || config.root
-  if (!hasSources(config.root) && config.repository) {
-    note(`${config.repository} を ${shown} に取得します。`)
-    if (!cloneSources(config.repository, config.root)) note('取得できませんでした。')
-  }
-  while (!hasSources(config.root)) {
-    if (!interactive) throw new Stop(`収集元のディレクトリにファイルがありません: ${shown}`, 'ファイルを置くか、rag.config.ts の repository に Git リポジトリの URL を書いてください。')
-    note(`検索の対象にするファイルを ${shown} に置きます。場所は rag.config.ts の root で決めています。`)
-    const answer = await ask('Git リポジトリの URL（ファイルを自分で置いたときは、何も入力せずに Enter）')
-    if (answer && !cloneSources(answer, config.root)) note('取得できませんでした。URL と、リポジトリを読む権限を確かめてください。')
-  }
-  note(`収集元: ${shown}`)
+/** 利用者が rag.config.ts の root で指定した収集元のディレクトリに、ファイルがあることを確かめる。無ければ、指定のしかたを案内する。 */
+async function checkSources() {
+  if (hasSources(config.root)) return note(`収集元: ${config.root}`)
+  const steps = ['rag.config.ts の root に、資料を置いたディレクトリを書きます。絶対パスか、rag.config.ts があるディレクトリからの相対パスで指定します。',
+    '集めるファイルを変えるときは include と exclude を、保存先の Index を変えるときは classify を書き換えます。',
+    '項目の説明は、README.md の「設定ファイル rag.config.ts の項目」にあります。']
+  if (!interactive) throw new Stop(`収集元のディレクトリにファイルがありません: ${config.root}`, ...steps)
+  say('\n  ---- 登録する資料のディレクトリを指定する ----')
+  note(`今の指定（${config.root}）には、ファイルがありません。`, ...steps.map((text, i) => `  ${i + 1}. ${text}`))
+  await ask('保存したら Enter キーを押してください（やめるときは Ctrl+C）')
+  // 設定は起動したときに読み込んでいる。書き換えられた設定を読むために、はじめから実行し直す。済んだ手順はすぐに終わる。
+  process.exit(spawnSync(process.execPath, [import.meta.filename, ...process.argv.slice(2)], { stdio: 'inherit' }).status ?? 1)
 }
 
 /** wrangler.jsonc を書き、まだ無い Vectorize Index を作る。 */
@@ -251,7 +250,7 @@ async function main() {
   heading()
   const account = await signIn()
   heading()
-  await prepareSources()
+  await checkSources()
   heading()
   await createIndexes(account)
   heading()

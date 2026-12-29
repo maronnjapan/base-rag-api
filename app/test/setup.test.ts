@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -23,31 +23,32 @@ function workspace(t: TestContext, state: object = {}) {
   cpSync(join(root, 'app/test/fake/wrangler.js'), join(copy, 'node_modules/wrangler/bin/wrangler.js'))
   writeFileSync(join(copy, 'node_modules/wrangler/package.json'), '{"type":"module"}')
   writeFileSync(join(bin, 'pnpm'), '#!/bin/sh\necho "pnpm $*"\n', { mode: 0o755 })
-  writeFileSync(join(copy, 'rag.config.ts'), readFileSync(join(root, 'rag.config.ts'), 'utf8')
-    .replace("name: 'oss'", "name: 'sample'").replace("'repositories/hono'", "'repositories/sample'").replace('https://github.com/honojs/hono.git', sample))
-  const git = (...args: string[]) => execFileSync('git', ['-C', sample, '-c', 'user.name=test', '-c', 'user.email=test@example.com', ...args], { stdio: 'ignore' })
+  // 利用者が、rag.config.ts の root に収集元のディレクトリを書く操作。
+  const setRoot = (path: string) => writeFileSync(join(copy, 'rag.config.ts'), readFileSync(join(root, 'rag.config.ts'), 'utf8')
+    .replace("name: 'oss'", "name: 'sample'").replace("'repositories/hono'", JSON.stringify(path)))
+  setRoot(sample)
   writeFileSync(join(sample, 'README.md'), '# Sample\n\nInstall it.')
   writeFileSync(join(sample, 'index.ts'), Array.from({ length: 20 }, (_, i) => `export const value${i} = ${i}`).join('\n'))
-  git('init')
-  git('add', '.')
-  git('commit', '-m', 'sample')
   writeFileSync(join(fake, 'state.json'), JSON.stringify(state))
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(CLOUDFLARE_|CF_|WORKERS_AI_|AI_GATEWAY_|ANTHROPIC_|NODE_|RAG_)/.test(name)))
   const env = { ...inherited, PATH: `${bin}:${process.env.PATH}`, FAKE_DIR: fake, NODE_OPTIONS: `--import=${join(root, 'app/test/fake/fetch.js')}`, RAG_SETUP_WAIT_SECONDS: '0' }
   const lines = (name: string) => existsSync(join(fake, name)) ? readFileSync(join(fake, name), 'utf8').split('\n').filter(Boolean) : []
-  return { copy, env, lines, state: () => JSON.parse(readFileSync(join(fake, 'state.json'), 'utf8')), clear: () => ['wrangler.log', 'fetch.log'].forEach(name => rmSync(join(fake, name), { force: true })) }
+  return { copy, sample, setRoot, env, lines, state: () => JSON.parse(readFileSync(join(fake, 'state.json'), 'utf8')), clear: () => ['wrangler.log', 'fetch.log'].forEach(name => rmSync(join(fake, name), { force: true })) }
 }
 
 const KEYS = { AI_GATEWAY_API_KEY: 'vercel-good-key', ANTHROPIC_API_KEY: 'anthropic-good-key' }
 
-test('setup.sh は、端末で必要な値を受け取りながら、資料の取得からデプロイと応答の確認まで進む', { skip: !hasTerminal && 'util-linux の script がない' }, async t => {
-  const { copy, env, lines, state, clear } = workspace(t)
+test('setup.sh は、端末で必要な値を受け取りながら、資料の登録からデプロイと応答の確認まで進む', { skip: !hasTerminal && 'util-linux の script がない' }, async t => {
+  const { copy, sample, setRoot, env, lines, state, clear } = workspace(t)
+  // 収集元のディレクトリを指定していない状態から始める。案内のあとに root を書くと、続きへ進む。
+  setRoot('not-found')
   const { status, output, unanswered } = await runInTerminal(['./setup.sh'], {
-    cwd: copy, env, answers: [[/AI_GATEWAY_API_KEY（/, 'vercel-bad-key'], [/受け付けられませんでした[\s\S]*AI_GATEWAY_API_KEY（/, KEYS.AI_GATEWAY_API_KEY], [/ANTHROPIC_API_KEY（/, KEYS.ANTHROPIC_API_KEY]],
+    cwd: copy, env, answers: [[/ファイルがありません[\s\S]*root に[\s\S]*Enter キーを押してください/, () => { setRoot(sample); return '' }], [/AI_GATEWAY_API_KEY（/, 'vercel-bad-key'], [/受け付けられませんでした[\s\S]*AI_GATEWAY_API_KEY（/, KEYS.AI_GATEWAY_API_KEY], [/ANTHROPIC_API_KEY（/, KEYS.ANTHROPIC_API_KEY]],
   })
   assert.equal(status, 0, output)
   assert.deepEqual(unanswered, [])
   assert.match(output, /pnpm install --frozen-lockfile/)
+  assert.ok(output.includes(`収集元: ${sample}`) && !existsSync(join(copy, 'not-found')))
   assert.match(output, /Vercel AI Gateway の API キー[\s\S]*開くページ: https:\/\/vercel\.com\//)
   assert.match(output, /回答: インストールして使います/)
   assert.match(output, /API の URL: https:\/\/sample-rag\.example\.workers\.dev\/rag/)
@@ -75,8 +76,13 @@ test('setup.sh は、端末で必要な値を受け取りながら、資料の�
 })
 
 test('setup.sh は、端末でないときに足りない値を示して止まり、環境変数で渡すと最後まで進む', async t => {
-  const { copy, env, state } = workspace(t, { signedIn: true })
+  const { copy, sample, setRoot, env, state } = workspace(t, { signedIn: true })
   const run = (extra = {}, ...args: string[]) => spawnSync('./setup.sh', args, { cwd: copy, env: { ...env, ...extra }, encoding: 'utf8', input: '' })
+  setRoot('not-found')
+  const unspecified = run(KEYS)
+  assert.equal(unspecified.status, 1)
+  assert.match(unspecified.stderr, /収集元のディレクトリにファイルがありません: .*not-found\n.*rag\.config\.ts の root/)
+  setRoot(sample)
   const missing = run()
   assert.equal(missing.status, 1)
   assert.match(missing.stderr, /AI_GATEWAY_API_KEY がないか、使えません/)

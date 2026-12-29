@@ -224,19 +224,17 @@ build_vectors() {
   BUILD_CF_BIN="$CF_BIN" BUILD_CF_CWD="$REPO_ROOT" node --disable-warning=ExperimentalWarning "$HELPERS_DIR/build-vectors.mjs" "$1" "$REPO_ROOT"
 }
 
-# 収集元のファイルがなければ、rag.config.ts に書いてある Git リポジトリから取得します。
-#   取得元が書いていないか、取得できないときは、端末では取得元を尋ねます。用意できなければ 0 以外を返します。
-prepare_sources() {
-  ensure_tool Git git_is_ready git https://git-scm.com/downloads '検索する資料を、Git リポジトリから取得するために使います。'
+# 利用者が rag.config.ts の root で指定した収集元のディレクトリに、ファイルがあることを確かめます。
+#   なければ指定のしかたを案内し、端末では、指定されるのを待ちます。確かめられなければ 0 以外を返します。
+check_sources() {
   until build_vectors sources; do
+    note '登録する資料のディレクトリを、次のように指定してください。'
+    note '  1. rag.config.ts の root に、資料を置いたディレクトリを書きます。絶対パスか、rag.config.ts があるディレクトリからの相対パスで指定します。'
+    note '  2. 集めるファイルを変えるときは include と exclude を、保存先のインデックスを変えるときは classify を書き換えます。'
+    note '  3. 項目の説明は、README.md の「設定ファイル rag.config.ts の項目」にあります。'
     [[ $INTERACTIVE -eq 1 ]] || return 1
-    note '検索の対象にするファイルを、上に表示した場所に用意します。場所は、rag.config.ts の root で決めています。'
-    ask 'Git リポジトリの URL（ファイルを自分で置いたときは、何も入力せずに Enter。あとで行うときは s）'
-    case "$REPLY_TEXT" in
-      s | S) return 1 ;;
-      '') unset RAG_SOURCE_REPOSITORY ;;
-      *) export RAG_SOURCE_REPOSITORY="$REPLY_TEXT" ;;
-    esac
+    ask '保存したら Enter キーを押してください（あとで行うときは s と入力して Enter）'
+    if [[ "$REPLY_TEXT" == s || "$REPLY_TEXT" == S ]]; then return 1; fi
   done
 }
 
@@ -246,7 +244,7 @@ prepare_sources() {
 create_vector_files() {
   local status guided=0
   note '資料のデータ（data/ の NDJSON）を作ります。'
-  prepare_sources || return 1
+  check_sources || return 1
   note 'Workers AI で埋め込みを計算します。資料の量に応じた料金がかかります。無料枠と単価は次のページにあります。'
   note '  https://developers.cloudflare.com/workers-ai/platform/pricing/'
   while true; do
