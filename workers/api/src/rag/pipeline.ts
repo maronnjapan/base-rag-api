@@ -1,5 +1,5 @@
 import { assess } from './assess.ts'
-import type { Complexity, Hit, Index, LlmMode, Provider } from './config.ts'
+import type { Chunk, Complexity, Hit, Index, LlmMode, Provider } from './config.ts'
 import { inputOf, type RagInput } from './input.ts'
 import { generate } from './llm.ts'
 import { rerank } from './rerank.ts'
@@ -30,7 +30,8 @@ export interface AnswerResult {
   complexity?: Complexity
   /** 検索した資料の種類。 */
   indexes: string[]
-  sources: { ref: number; path: string; commit?: string; kind: string }[]
+  /** 根拠にした資料。関数ごとに登録した資料には、関数の ID と、最初の行と最後の行も入る。 */
+  sources: ({ ref: number } & Pick<Chunk, 'path' | 'commit' | 'kind' | 'symbol' | 'start' | 'end'>)[]
 }
 
 type Judgment = { input: RagInput; used: Hit[] } & ({ sufficient: true; complexity: Complexity } | { sufficient: false })
@@ -76,7 +77,7 @@ export async function answer(deps: RagDeps, query: string, permitted: Index[], o
 
   const found = {
     indexes: searched.map(index => index.name),
-    sources: judgment.used.map(({ metadata }, position) => ({ ref: position + 1, path: metadata.path, commit: metadata.commit, kind: metadata.kind })),
+    sources: judgment.used.map(({ metadata: { path, commit, kind, symbol, start, end } }, position) => ({ ref: position + 1, path, commit, kind, symbol, start, end })),
   }
   if (!judgment.sufficient) {
     await onText?.(INSUFFICIENT_ANSWER)

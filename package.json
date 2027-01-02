@@ -9,6 +9,7 @@
     "test": "pnpm --filter \"./workers/*\" run test",
     "build": "pnpm --filter \"./workers/*\" run build",
     "test:production": "node --disable-warning=ExperimentalWarning --test scripts/production/test/*.test.mjs",
+    "functions": "node --disable-warning=ExperimentalWarning workers/api/scripts/build-functions.ts",
     "sample": "node --env-file-if-exists=production.env samples/client/index.ts"
   }
 }

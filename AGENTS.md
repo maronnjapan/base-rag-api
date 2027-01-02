@@ -75,7 +75,7 @@ python3 .agents/skills/yomiyasu/scripts/yomiyasu_lint.py <ファイルのパス>
 | `destroy.sh` | `setup.sh` が作ったものを消し、変えた設定を元に戻すスクリプト。各手順の処理は `scripts/production/destroy/` にある |
 | `rag.config.ts` | 登録する資料、検索の件数、判定のしきい値、回答に使うモデルの設定 |
 | `workers/auth`、`workers/api`、`workers/state`、`workers/audit`、`workers/monitor` | 5 つの Worker。質問に回答する処理は `workers/api/src/rag/` にある |
-| `workers/api/scripts/` | 資料を分割し、ベクトルを計算して、登録するデータを作るスクリプト。`setup.sh` が実行する。デプロイしない |
+| `workers/api/scripts/` | 資料を分割し、ベクトルを計算して、登録するデータを作るスクリプト。TypeScript のコードから関数を取り出す処理は `functions/` にある。`setup.sh` と `pnpm functions` が実行する。デプロイしない |
 | `workers/shared/` | 5 つの Worker が共有するコード。Worker の間の呼び出しの形と台帳の上限は `contracts.ts`、Worker とリソースの名前は `stack.ts` にある |
 | `workers/e2e/` | Worker をつないだテスト。デプロイしない |
 | `samples/client/` | API の動作を確かめるための、サンプルのクライアント。利用者がログインし、DPoP の署名を付けて質問を送る。`pnpm sample` で実行する。デプロイしない |

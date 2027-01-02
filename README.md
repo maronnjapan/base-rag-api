@@ -46,6 +46,7 @@ SPEC.md を読んでいなくても、この README の手順は実行できま�
    このディレクトリを**収集元のディレクトリ**と呼ぶ。
 2. 各ファイルの内容を 1800 文字以内の文章に分割する。
    分割した 1 つの文章を**チャンク**と呼ぶ。
+   TypeScript のソースコードは [関数ごとに分ける](#関数ごとに登録する) こともできる。
 3. AI モデルを使って、各チャンクを文章の意味を表す数値の配列に変換する。
    この配列を**ベクトル**と呼ぶ。
    2 つのベクトルの近さは計算で求められ、意味が近い文章のベクトルどうしは近くなる。
@@ -120,7 +121,7 @@ SPEC.md を読んでいなくても、この README の手順は実行できま�
 | Node.js 22.18 以降 | スクリプトの実行。TypeScript のファイルを Node.js で直接実行する機能が、22.18 以降では標準で有効になっている |
 | bash 4.4 以降、openssl、curl | `setup.sh` の実行 |
 | Git | このリポジトリの取得。同梱の設定のまま試すときは、Hono のリポジトリの取得にも使う |
-| pnpm | Node.js のパッケージマネージャー。型検査、テスト、サンプルのクライアントのコマンドを実行するときに使う。`setup.sh` は自分で pnpm を取得するので、`setup.sh` だけを実行するときは無くてもよい |
+| pnpm | Node.js のパッケージマネージャー。型検査、テスト、サンプルのクライアント、[関数の書き出し](#取り出した関数を確かめる) のコマンドを実行するときに使う。`setup.sh` は自分で pnpm を取得するので、`setup.sh` だけを実行するときは無くてもよい |
 
 異常の通知を受け取る方法のように、あとで決めてもよいものは 02 の [用意するもの](./docs/本番構成/02_構築の手順.md#用意するもの) に書いています。
 
@@ -143,6 +144,7 @@ glob では、`*` は `/` を含まない任意の文字列に、`**` は 0 個�
 | `exclude` | 収集しないファイルを表す glob の配列。`include` に一致したファイルも、`exclude` に一致すれば収集しない | `**/{node_modules,dist,build,vendor}/**` と `**/*.min.js` |
 | `indexes` | Index の一覧。キーが Index の名前で、値は、その Index を検索する必要があるかを Jev に判定させる問いの文 | `docs`、`source`、`tests` の 3 つ |
 | `classify` | ファイルの `root` からの相対パスを受け取り、そのファイルのチャンクを保存する Index の名前を返す関数。`undefined` を返したファイルは登録しない | `workers/api/scripts/classify.ts` の関数 |
+| `functions` | TypeScript のソースコードを関数ごとに登録するときに書く。書き方は [関数ごとに登録する](#関数ごとに登録する) にある | なし |
 | `llm.mode` | 回答の文を生成する LLM の選び方。`auto` は、難易度が高いと Jev が判定した質問に Claude を使い、それ以外の質問に Workers AI の LLM を使う。`cloudflare` は常に Workers AI の LLM を、`claude` は常に Claude を使う | `auto` |
 | `llm.cloudflare` | Workers AI で回答の文を生成するときの、LLM のモデル名 | `@cf/openai/gpt-oss-20b` |
 | `llm.claude` | Claude で回答の文を生成するときのモデル名 | `claude-sonnet-4-6` |
@@ -181,6 +183,7 @@ Worker とほかのリソースの名前は 02 の [production.env に書く設�
 - 拡張子が `.md` か `.mdx` のファイルは、見出しごとに区切ってから 1800 文字以内に分割する。
 - 拡張子が `.js`、`.ts`、`.cjs`、`.mjs`、`.cts`、`.mts`、`.jsx`、`.tsx` のいずれかのファイルは、最上位の文ごとに区切ってから 1800 文字以内に分割する。
   最上位の文は、ほかの文やブロックの中に入っていない文で、import 文、関数宣言、クラス宣言、変数宣言がその例である。
+  `functions` を設定したときは、[関数として取り出した](#取り出される関数) 宣言を除いてから分割する。
 - それ以外の拡張子のファイルは区切らずに、文字数だけで 1800 文字以内に分割する。
 
 ### 書き換えた設定の反映
@@ -191,7 +194,7 @@ Worker とほかのリソースの名前は 02 の [production.env に書く設�
 | 書き換えた項目 | 実行するコマンド |
 | --- | --- |
 | `llm`、`name`、`indexes` の問いの文 | `./setup.sh` |
-| `root`、`include`、`exclude`、`classify` | `RAG_RESET_VECTORS=1 ./setup.sh --step vectorize` |
+| `root`、`include`、`exclude`、`classify`、`functions` | `RAG_RESET_VECTORS=1 ./setup.sh --step vectorize` |
 | `indexes` のキー | [Index を増やす手順](#index-を増やす手順) に従う |
 
 登録ではチャンクとベクトルを `data/` のファイルに書き出してから Vectorize に送ります。
@@ -398,7 +401,7 @@ Content-Type: application/json
 | `provider` | 回答の文を生成したサービス。Workers AI なら `cloudflare`、Claude なら `claude` |
 | `complexity` | Jev が判定した難易度。`low`、`medium`、`high` のいずれか |
 | `indexes` | 検索した Index の Index 名 |
-| `sources` | Rerank で残したチャンクの一覧。`ref` は 1 から始まる Rerank の順位、`path` は収集元のディレクトリからの相対パス、`kind` は Index 名である。`commit` は、登録を実行した時点で、収集元のディレクトリの `HEAD` が指していたコミットの SHA である。`commit` は、収集元のディレクトリが Git リポジトリの最上位のディレクトリであるときだけ入る |
+| `sources` | Rerank で残したチャンクの一覧。`ref` は 1 から始まる Rerank の順位、`path` は収集元のディレクトリからの相対パス、`kind` は Index 名である。`commit` は、登録を実行した時点で、収集元のディレクトリの `HEAD` が指していたコミットの SHA である。`commit` は、収集元のディレクトリが Git リポジトリの最上位のディレクトリであるときだけ入る。[関数ごとに登録した](#関数ごとに登録する) チャンクには、`symbol`（関数の ID）、`start`（チャンクの最初の行番号）、`end`（チャンクの最後の行番号）も入る |
 | `operation_id` | 質問の処理を表す ID。監査記録で、この質問の費用と結果を調べるときに使う |
 
 回答の処理の 7 で LLM を使わなかったとき、API は、`answer` が `回答に必要な資料が不足しています。` で、`provider` と `complexity` の無い JSON を HTTP 200 で返します。
@@ -525,6 +528,148 @@ TypeScript が、`classify` が返す文字列の集合を `'docs' | 'source'` �
 `classify` の戻り値の型が `string` の場合（たとえば、戻り値の型を `string` と宣言した関数を `classify` に書いた場合）は、`pnpm check` はこのどちらの誤りも報告しません。
 `setup.sh` は型検査をせずに `rag.config.ts` を読みます。
 
+## 関数ごとに登録する
+
+`rag.config.ts` に `functions` を書くと、TypeScript のソースコードから関数が取り出され、関数ごとのチャンクとして登録されます。
+チャンクには関数の名前、関数のコメントに書いた説明、関数のコードが入ります。
+あわせて、関数の ID、行番号、呼び出す関数の ID、呼び出し元の関数の ID も登録されます。
+回答の処理では、残したチャンクの本文と一緒に、これらの情報も LLM に入力されます。
+たとえば「この関数を呼び出しているのはどの関数か」という質問には、呼び出し元の関数の ID が根拠になります。
+
+複数のアプリに同じ関数をコピーしているときは、本文が同じ関数が 1 件のチャンクにまとめられます。
+検索で取り出すチャンクは Index ごとに 8 件までなので、同じ本文が何件も入ると、ほかの関数が入らなくなるためです。
+
+### 設定の例
+
+次の例は [maronn-openid-connect](https://github.com/maronnjapan/maronn-openid-connect) のソースコードを関数ごとに登録する設定です。
+
+はじめにリポジトリを取得し、依存パッケージを入れます。
+呼び出す関数は TypeScript の型から特定されるので、依存パッケージを入れないと、その一部が記録されません。
+
+```bash
+git clone https://github.com/maronnjapan/maronn-openid-connect.git repositories/maronn-openid-connect
+pnpm --dir repositories/maronn-openid-connect install
+```
+
+続いて、`rag.config.ts` の `root` と `include` を書き換え、`functions` を足します。
+ほかの項目は同梱の設定から変えません。
+
+```ts
+  root: 'repositories/maronn-openid-connect',
+
+  // ソースコードは functions で登録するので、文書とテストだけを集める。
+  include: ['**/*.{md,mdx}', '**/*.test.{ts,tsx}'],
+
+  functions: {
+    targets: {
+      core: { directory: 'apps/hono/src/oidc-provider/core', exclude: ['**/*.test.ts', '**/test-helpers.ts'] },
+      experimental: {
+        directory: 'packages/experimental/src',
+        package: '@maronn-openid-connect/experimental',
+        exclude: ['**/*.test.ts', '**/test-helpers.ts'],
+      },
+      'google-login': {
+        directory: 'packages/google-login/src',
+        package: '@maronn-openid-connect/google-login',
+        exclude: ['**/*.test.ts', '**/test-helpers.ts'],
+      },
+      hono: { directory: 'apps/hono/src', include: ['{oidc-provider,web}/**/*.{ts,tsx}'], exclude: ['**/*.test.{ts,tsx}'], app: true },
+      nextjs: {
+        directory: 'apps/nextjs/src',
+        include: ['app/**/*.{ts,tsx}', 'app/**/.*/**/*.{ts,tsx}'],
+        exclude: ['**/*.test.{ts,tsx}', 'app/layout.tsx'],
+        app: true,
+      },
+      cli: { directory: 'packages/cli/src', exclude: ['**/__tests__/**', '**/*.test.ts'] },
+    },
+    comments: {
+      file: 'comments.json',
+      languages: ['ja', 'en'],
+      twins: { 'apps/nextjs/src/app/_oidc-provider': 'apps/hono/src/oidc-provider' },
+    },
+    steps: 'step',
+  },
+```
+
+`targets` には関数を取り出す対象を並べます。
+キーは対象の名前で、関数の ID の先頭に付きます。
+たとえば、`core` の `client-jwks-uri.ts` にある関数 `fetchClientJwkSet` の ID は `core:client-jwks-uri.ts#fetchClientJwkSet` です。
+
+対象ごとに書く項目は次のとおりです。
+`directory` のほかは省けます。
+
+| 項目 | 内容 |
+| --- | --- |
+| `directory` | 対象のディレクトリ。`root` からの相対パスで書く。中に別の対象のディレクトリがあるときは、そのディレクトリのファイルは内側の対象だけに入る。上の例では、`core` のファイルは `hono` に入らない |
+| `include` | 対象にするファイルを表す glob の配列。`directory` からの相対パスと照合する。省くと、拡張子が `ts` か `tsx` のファイルがすべて対象になる |
+| `exclude` | 対象にしないファイルを表す glob の配列。`directory` からの相対パスと照合する。`root` と並べて書いた `exclude` に一致するファイルは、ここに書かなくても対象にならない |
+| `package` | 対象のディレクトリがパッケージのソースコードであるときの、パッケージの名前。ほかの対象がこの名前で `import` した関数は、対象のディレクトリにある関数として記録される |
+| `app` | 単独で動くアプリのときに `true` と書く。`true` と書いた対象どうしでは、相手のアプリにある型のメンバーの実装が、呼び出す関数として記録されない |
+
+`comments` は関数の説明を JSON のファイルに書いているときに使います。
+`steps` は処理の手順の名前をコードに書いているときに使います。
+コードのコメントだけを使うときは、どちらも省きます。
+書き方は [説明の文を集める](./docs/現行実装/01_全体構成とデータ登録.md#説明の文を集める) で説明しています。
+
+登録を済ませたあとで `functions` を書いたときは、[書き換えた設定の反映](#書き換えた設定の反映) の表にあるコマンドで登録し直します。
+
+### 取り出される関数
+
+取り出されるのは次の 2 つです。
+
+- 最上位にある、名前の付いた `function` 宣言。
+  宣言が行の先頭から始まっているものだけを取り出す。
+  `export default` を付けた関数は取り出さない。
+- 型のメンバーの実装。
+  たとえば、`Store` という型に `get` というメソッドがあるときは、`Store` 型の値として作ったオブジェクトの `get` と、`Store` を実装したクラスの `get` を取り出す。
+  クラスのメソッドのうち、実装する型にないものは、対象のコードから呼び出されているものだけを取り出す。
+
+関数の説明には宣言のすぐ上にある JSDoc（`/**` で始まるコメント）の文が使われます。
+型のメンバーの実装では、型の側のメンバーに書いた JSDoc の最初の段落が使われます。
+JSDoc のタグのうち、チャンクに入るのは `@spec` の内容だけです。
+`@param` や `@returns` の内容は入りません。
+
+型の宣言、定数、変数に入れたアロー関数、クラスの宣言は、関数としては取り出されません。
+設定の例では、`root` と並べて書いた `include` がソースコードに一致しないので、これらは登録されません。
+
+これらも登録するときは、この `include` に `apps/hono/src/**/*.ts` のようなパターンを足します。
+一致したファイルは最上位の文ごとに分割されて登録されます。
+取り出した `function` 宣言は関数のチャンクになるので、ファイルからは登録されません。
+パターンを足すとチャンクが増えるので、探している関数が検索の 8 件に入らなくなることがあります。
+
+### 取り出した関数を確かめる
+
+次のコマンドを実行すると、取り出した関数が `data/functions.jsonl` に書き出されます。
+このファイルは 1 つの関数を 1 行の JSON で表す JSONL です。
+JSON の項目は [行の形式](./docs/現行実装/01_全体構成とデータ登録.md#行の形式) で説明しています。
+
+```bash
+pnpm install
+pnpm functions
+```
+
+設定の例のとおりに書いて、maronn-openid-connect のコミット `eba231d` で実行すると、2821 行になります。
+別のファイルに書き出すときは、`pnpm functions <出力先のパス>` と書きます。
+
+このコマンドは Cloudflare に接続しません。
+登録のときには `setup.sh` が関数を取り出し直すので、このコマンドを先に実行しなくても登録できます。
+
+### 作成済みの JSONL を登録する
+
+`pnpm functions` が書き出すファイルと同じ形式の JSONL がすでにあるときは、関数を取り出さずに、その JSONL を登録できます。
+maronn-openid-connect が公開している [chunks.jsonl](https://raw.githubusercontent.com/maronnjapan/maronn-openid-connect/refs/heads/rag-data/chunks.jsonl) もこの形式です。
+`functions` には `targets` の代わりに、JSONL のパスを `root` からの相対パスで書きます。
+
+```ts
+  functions: { file: 'chunks.jsonl' },
+```
+
+`classify` には JSONL の `file` の値がファイルのパスとして渡されます。
+応答の `path` にも同じ値が入ります。
+
+`root` に JSONL のもとになったソースコードもあるときは、`include` でソースコードを集めないようにします。
+集めると、同じ関数がファイルと JSONL の両方から登録されます。
+
 ## 登録し直すときの注意
 
 収集元のファイルか `rag.config.ts` を変えたあとに登録し直す方法は 2 つあります。
@@ -560,6 +705,10 @@ TypeScript が、`classify` が返す文字列の集合を `'docs' | 'source'` �
   Embedding をやり直さずに、前回のベクトルを使う。
 - ファイルの変更によって本文が変わったチャンクは、新しい ID で追加される。
   変更前の本文から作ったチャンクは Vectorize から削除されずに残る。
+- [関数ごとに登録した](#関数ごとに登録する) チャンクの ID は本文ではなく関数の ID から計算する。
+  このため、関数のコードや説明を変えたチャンクは、同じ ID のまま新しい内容に置き換わる。
+  関数の名前を変えたときと、関数を別のファイルに移したときは、新しい ID で追加され、変更前のチャンクが残る。
+  1800 文字を超えていた関数を短くして、チャンクの件数が減ったときも、余ったチャンクが残る。
 - 削除したファイルから作ったチャンクも Vectorize から削除されずに残る。
   `root` を別のディレクトリに変えたときは、前のディレクトリから作ったすべてのチャンクが残る。
 
@@ -594,6 +743,12 @@ API キーの削除のようにコマンドで行えない操作は、開くペ�
 | Rerank | Workers AI | 質問と、検索で取り出したチャンクのパスと本文 |
 | チャンクだけで質問に答えられるかの判定と、難易度の判定 | Jev（TypeSafe AI の API） | 質問と、Rerank で残したチャンクのパス、本文、Index 名、収集元のディレクトリの名前、コミットの SHA |
 | 回答の文の生成 | Workers AI または Claude（Anthropic の API） | 質問と、Rerank で残したチャンクのパス、本文、Index 名、収集元のディレクトリの名前、コミットの SHA |
+
+[関数ごとに登録した](#関数ごとに登録する) チャンクでは、「登録の保存」「チャンクだけで質問に答えられるかの判定と、難易度の判定」「回答の文の生成」で、次のデータも送られます。
+
+- 関数の ID と、本文が同じなのでまとめられた関数の ID
+- チャンクの最初の行番号と最後の行番号
+- 呼び出す関数の ID と、呼び出し元の関数の ID
 
 `llm.mode` を `cloudflare` にすると、Anthropic の API にはデータが送られなくなります。
 TypeSafe AI の API にはどの設定でも質問とチャンクの本文が送られます。

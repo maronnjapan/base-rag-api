@@ -91,6 +91,19 @@ describe('モデルに渡す入力', () => {
     expect(sizeOf(input)).toBeLessThanOrEqual(LIMITS.promptBytes)
   })
 
+  it('関数の断片には ID と行番号を付け、呼び出しの一覧は、本文を減らさずに入るときだけ足す', () => {
+    const links = { calls: ['app:a.ts#b'], implementations: ['app:store.ts#open/Store.get'], calledBy: ['app:a.ts#c'] }
+    const common = { repository: 'hono', kind: 'source', path: 'a.ts', symbol: 'app:a.ts#a', start: 3, end: 9, sameAs: ['web:a.ts#a'] }
+    const of = (text: string, changes = {}) => ({ id: text, metadata: { ...common, symbolKind: 'function' as const, part: 0, parts: 1, text, ...links, ...changes } })
+    expect(inputOf('質問', [of('function a() {}')]).input.context).toEqual([{ ref: 1, commit: undefined, ...common, text: 'function a() {}', ...links }])
+
+    // 1 件目の一覧は長くて入らない。2 件目の本文と一覧は入る。
+    const callers = Array.from({ length: 2000 }, (_, i) => `app:caller${i}.ts#caller${i}`)
+    const { input } = inputOf('質問', [of('first', { calledBy: callers }), of('second')])
+    expect(sizeOf(input)).toBeLessThanOrEqual(LIMITS.promptBytes)
+    expect(input.context).toEqual([{ ref: 1, commit: undefined, ...common, text: 'first' }, { ref: 2, commit: undefined, ...common, text: 'second', ...links }])
+  })
+
   it('質問だけで上限に近いときは、資料を入れない', () => {
     const { used } = inputOf('\u0001'.repeat(LIMITS.queryChars), [hit(1, 'a'.repeat(20_000))])
     expect(used.length).toBeLessThanOrEqual(1)

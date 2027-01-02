@@ -14,7 +14,26 @@ export const CONFIG = {
 export type Index = { name: string; binding: string; instructions: string }
 
 /** Vectorize の metadata に保存する資料の断片（SPEC §7）。`commit` は、収集元が Git リポジトリのときだけ入る。 */
-export type Chunk = { repository: string; commit?: string; kind: string; path: string; text: string }
+export type Chunk = { repository: string; commit?: string; kind: string; path: string; text: string } & Partial<FunctionChunk>
+
+/** 関数ごとに登録した断片だけに入る項目。 */
+export interface FunctionChunk {
+  /** 関数か、型のメンバーの実装の ID。`<対象の名前>:<ファイル>#<関数>` の形である。 */
+  symbol: string
+  symbolKind: 'function' | 'implementation'
+  /** 断片の、最初の行と最後の行。 */
+  start: number
+  end: number
+  /** 1 つの関数を分けたときの、0 から始まる順番と、分けた数。 */
+  part: number
+  parts: number
+  /** 本文が同じなので、この断片にまとめた関数の ID。 */
+  sameAs: string[]
+  /** 呼び出す関数、呼び出す型のメンバーの実装、この関数を呼び出す関数の ID。1 件もないときは入らない。 */
+  calls: string[]
+  implementations: string[]
+  calledBy: string[]
+}
 export type Hit = { id: string; metadata: Chunk }
 
 /** 回答を生成するモデルの提供元。`cloudflare` は Workers AI、`claude` は Anthropic の API である。 */

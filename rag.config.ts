@@ -23,6 +23,8 @@ export default defineConfig({
   // ファイルパスから保存先の Index 名を決める関数。対象のディレクトリ構成に合わせて差し替える。
   classify,
 
+  // TypeScript のコードを関数ごとに登録するときは functions を足す。書き方は README の「関数ごとに登録する」を参照。
+
   // 回答生成モデル。mode は auto (Jev の難易度判定で切り替え)・cloudflare・claude のいずれか。
   llm: { mode: 'auto', cloudflare: '@cf/openai/gpt-oss-20b', claude: 'claude-sonnet-4-6' },
 })

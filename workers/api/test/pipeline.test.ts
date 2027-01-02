@@ -52,6 +52,16 @@ describe('検索先の選択', () => {
     })
   })
 
+  it('関数ごとに登録した資料では、関数の ID と行番号も、根拠として返す', async () => {
+    const { env, services, hits } = harness(signer)
+    services.routes = { source: 0.9 }
+    const [found] = hits.source
+    hits.source = [{ ...found, metadata: { ...found.metadata, symbol: 'app:a.ts#a', symbolKind: 'function', start: 3, end: 9, part: 0, parts: 1, calledBy: ['app:a.ts#b'] } }]
+    const body = await (await callWithDpop(signer, env)).json() as { sources: unknown }
+    expect(body.sources).toEqual([{ ref: 1, path: 'source/file-1.md', commit: 'abc123', kind: 'source', symbol: 'app:a.ts#a', start: 3, end: 9 }])
+    expect(services.last('assess').body.state.context[0]).toMatchObject({ symbol: 'app:a.ts#a', start: 3, end: 9, calledBy: ['app:a.ts#b'] })
+  })
+
   it('確率が 0.40 以上の種類を、すべて検索する', async () => {
     const { env, services, searches } = harness(signer)
     services.routes = { docs: 0.4, source: 0.39, tests: 0.9 }

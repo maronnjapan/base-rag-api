@@ -40,8 +40,9 @@ function fail(message: string, error: unknown): never {
   process.exit(error instanceof AccessError ? 4 : 1)
 }
 
-const chunks = await splitFiles(config).catch(error => fail('資料を分割できませんでした。rag.config.ts の root、include、exclude、classify を確かめてください。', error))
+const chunks = await splitFiles(config).catch(error => fail('資料を分割できませんでした。rag.config.ts の root、include、exclude、classify、functions を確かめてください。', error))
 console.log(`  資料を ${chunks.length} 件に分割しました。`)
+if (config.functions) console.log(`  このうち ${chunks.filter(({ metadata }) => metadata.symbol).length} 件は、関数ごとに分けた断片です。`)
 
 const embed = env.WORKERS_AI_API_TOKEN
   ? embedWithToken(env.CLOUDFLARE_ACCOUNT_ID ?? '', env.WORKERS_AI_API_TOKEN)
